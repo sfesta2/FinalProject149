@@ -1,0 +1,9 @@
+.venv/
+.DS_Store
+/data/images/
+/data/labels/
+/data/*.cache
+/runs/
+/yolo11n.pt
+/result.jpg
+/result.mp4
