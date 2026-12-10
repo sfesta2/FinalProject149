@@ -1,0 +1,13 @@
+names:
+- tree
+- stocking
+- candy
+- flower
+- circle
+test: images/test
+train:
+- images/train
+- images/extra_train
+val:
+- images/val
+- images/extra_val
