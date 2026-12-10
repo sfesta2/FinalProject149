@@ -1,0 +1,32 @@
+body {
+  margin: 32px 20px;
+  font: 1rem/1.45 system-ui, sans-serif;
+  color: #222;
+  background: white;
+}
+h1 { margin: 0 0 16px; font-size: 1.5rem; }
+main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 32px; }
+h2 { margin: 0 0 16px; font-size: 1.2rem; }
+figure { margin: 0 0 20px; }
+figcaption { margin-bottom: 6px; }
+#photos img { display: block; width: 100%; height: auto; }
+form:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+label { white-space: nowrap; }
+input, button, select { font: inherit; }
+input { width: 4em; }
+.scroll { max-height: 68vh; overflow: auto; }
+#grid { display: grid; width: max-content; }
+#grid small { align-self: center; text-align: center; color: #555; }
+.cell {
+  height: 32px;
+  padding: 0;
+  border: 1px solid #bbb;
+  border-radius: 0;
+  background: white;
+  color: black;
+  font-weight: bold;
+}
+.cell.wall { background: #222; }
+.cell.target { background: #222; color: white; }
+.cell.start { background: #ddd; }
+#message:empty { display: none; }

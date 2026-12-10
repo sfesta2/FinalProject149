@@ -1,0 +1,142 @@
+# The mission state machine. The robot supplies the five I/O methods below.
+from search import MazeSearchProblem, aStarSearch, manhattanTourHeuristic
+
+
+def loadMap(data):
+    grid = data["map"]
+    if not grid or not grid[0] or any(len(row) != len(grid[0]) for row in grid):
+        raise ValueError("map must be a nonempty rectangular matrix")
+    if any(type(cell) is not int or cell not in (0, 1) for row in grid for cell in row):
+        raise ValueError("map cells must be 0 (free) or 1 (wall)")
+
+    #check targets on map and blocked cells 
+    count = data["num_targets"]
+    if type(count) is not int or not (1 <= count <= 4) or count != len(data["targets"]):
+        raise ValueError("num_targets must be 1 to 4 and match the targets list")
+
+    cells = data["targets"]
+    for cell in cells:
+        if len(cell) != 2 or any(type(value) is not int for value in cell):
+            raise ValueError("coordinates must be integer pairs [x, y]")
+        x, y = cell
+        if not (0 <= y < len(grid) and 0 <= x < len(grid[0])):
+            raise ValueError("targets must be inside the map")
+        if grid[y][x] != 1: 
+            raise ValueError("targets cells must not be free cells")
+        
+    #check start cell
+    x, y = data["start"]
+    if not (0 <= y < len(grid) and 0 <= x < len(grid[0])):
+        raise ValueError("start must be inside the map")
+    if grid[y][x] != 0: 
+        raise ValueError("start must be a free cells")
+
+    #target cell should not overlap
+    targets = tuple(tuple(cell) for cell in data["targets"])
+    if len(set(targets)) != count:
+        raise ValueError("target cells must be distinct")
+
+    #return data ready to use
+    return [row[:] for row in grid], tuple(data["start"]), targets
+
+class Mission:
+    def __init__(self, robot):
+        self.robot = robot
+        self.state = "WAIT_FOR_MAP"
+        self.grid, self.path, self.pictures = [], [], []
+        self.position, self.start = None, None
+        self.targets, self.remaining = (), ()
+        self.picturePositions = {}
+        self.target = None
+
+    def step(self):
+        if self.state == "WAIT_FOR_MAP":
+            data = self.robot.receiveMap()
+            if data is None:
+                return
+
+            self.grid, self.start, self.targets = loadMap(data)
+            self.position = self.start
+            self.remaining = self.targets
+            self.path, self.pictures = [], []
+            self.target = None
+            self.picturePositions = {}
+
+            #picture positions are the free cells adjacent to wach of the targets
+            for x, y in self.targets:
+                self.picturePositions[(x, y)] = {
+                    (nx, ny) for nx, ny in [(x-1, y), (x+1, y), (x, y-1), (x, y+1)]
+                    if 0 <= ny < len(self.grid) and 0 <= nx < len(self.grid[0]) #in the grid
+                    and self.grid[ny][nx] == 0 #and free
+                }
+
+            self.state = "CHECK_TARGET"
+
+        elif self.state == "PLAN":
+            if any(not self.picturePositions[t] for t in self.remaining):
+                raise RuntimeError("A target has no free adjacent picture position")
+
+            problem = MazeSearchProblem(
+                self.grid, self.position, self.start,
+                self.remaining, self.picturePositions
+            )
+            self.path = aStarSearch(problem, manhattanTourHeuristic)
+
+            if not self.path and (self.remaining or self.position != self.start):
+                raise RuntimeError("No route photographs all targets and returns home")
+
+            self.state = "SCAN" if self.path else "CHECK_DONE"
+
+        elif self.state == "SCAN":
+            blocked = self.robot.readLidar(self.position, self.path)
+
+            for x, y in blocked:
+                self.grid[y][x] = 1
+                for positions in self.picturePositions.values():
+                    positions.discard((x, y))
+
+            self.state = "PLAN" if blocked else "MOVE"
+
+        elif self.state == "MOVE":
+            nextPosition = self.path[0]
+            self.robot.move(self.position, nextPosition)
+            self.position = self.path.pop(0)
+            self.state = "CHECK_TARGET"
+
+        elif self.state == "CHECK_TARGET":
+            self.target = next(
+                (target for target in self.remaining
+                 if self.position in self.picturePositions[target]),
+                None
+            )
+            self.state = "PHOTO" if self.target is not None else "CHECK_DONE"
+
+        elif self.state == "PHOTO":
+            image = self.robot.takePicture(self.position, self.target)
+
+            self.pictures.append({
+                "target": self.targets.index(self.target) + 1,
+                "position": self.target,
+                "image": image
+            })
+
+            self.remaining = tuple(
+                target for target in self.remaining if target != self.target
+            )
+            self.state = "CHECK_TARGET"
+
+        elif self.state == "CHECK_DONE":
+            if not self.remaining and self.position == self.start:
+                self.state = "SEND"
+            else:
+                self.state = "SCAN" if self.path else "PLAN"
+
+        elif self.state == "SEND":
+            self.robot.sendPictures(self.pictures)
+            self.state = "WAIT_FOR_MAP"
+
+
+if __name__ == "__main__":
+    import sys
+    from simulator import run
+    run(sys.argv[1] if len(sys.argv) > 1 else None)

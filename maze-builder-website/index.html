@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Maze builder</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main>
+    <section>
+    <h1 id="heading" tabindex="-1">Maze builder</h1>
+    <p><button id="choose-folder">Choose data folder</button> <span id="folder-name">No folder selected.</span></p>
+    <form id="size-form" novalidate>
+      <label>Columns (X) <input id="width" type="number" min="1" value="10" required></label>
+      <label>Rows (Y) <input id="height" type="number" min="1" value="8" required></label>
+      <label>Targets <select id="target-count">
+        <option value="1">1</option>
+        <option value="2">2</option>
+        <option value="3">3</option>
+        <option value="4">4</option>
+      </select></label>
+      <button>Create grid</button>
+    </form>
+    <div id="editor" hidden>
+      <p id="guide"></p>
+      <p id="direction-controls" hidden><label>Initial heading <select id="start-heading">
+        <option value="" disabled selected>Choose direction</option>
+        <option value="0">Right →</option>
+        <option value="1">Up ↑</option>
+        <option value="2">Left ←</option>
+        <option value="3">Down ↓</option>
+      </select></label></p>
+      <div class="scroll"><div id="grid" role="group" aria-label="Maze grid"></div></div>
+      <p><button id="back">Back</button> <button id="next">Next</button> <button id="new" hidden>New map</button></p>
+    </div>
+    <p id="message" role="status"></p>
+    </section>
+    <aside>
+      <h2>Latest photos</h2>
+      <p id="photo-message" role="status">Choose the data folder to view photos.</p>
+      <div id="photos"></div>
+    </aside>
+  </main>
+</body>
+</html>
