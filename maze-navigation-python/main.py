@@ -49,6 +49,17 @@ class Mission:
         self.picturePositions = {}
         self.target = None
 
+    def neighbours(self, cell):
+        x, y = cell
+        return [(nx, ny) for nx, ny in [(x-1, y), (x+1, y), (x, y-1), (x, y+1)]
+                if 0 <= ny < len(self.grid) and 0 <= nx < len(self.grid[0])]
+
+    def updatePicturePositions(self):
+        self.picturePositions = {
+            target: {(x, y) for x, y in self.neighbours(target) if self.grid[y][x] == 0}
+            for target in self.targets
+        }
+
     def step(self):
         if self.state == "WAIT_FOR_MAP":
             data = self.robot.receiveMap()
@@ -60,16 +71,7 @@ class Mission:
             self.remaining = self.targets
             self.path, self.pictures = [], []
             self.target = None
-            self.picturePositions = {}
-
-            #picture positions are the free cells adjacent to wach of the targets
-            for x, y in self.targets:
-                self.picturePositions[(x, y)] = {
-                    (nx, ny) for nx, ny in [(x-1, y), (x+1, y), (x, y-1), (x, y+1)]
-                    if 0 <= ny < len(self.grid) and 0 <= nx < len(self.grid[0]) #in the grid
-                    and self.grid[ny][nx] == 0 #and free
-                }
-
+            self.updatePicturePositions()
             self.state = "CHECK_TARGET"
 
         elif self.state == "PLAN":
@@ -88,14 +90,19 @@ class Mission:
             self.state = "SCAN" if self.path else "CHECK_DONE"
 
         elif self.state == "SCAN":
-            blocked = self.robot.readLidar(self.position, self.path)
+            cells = [cell for cell in self.neighbours(self.position) if cell not in self.targets and cell != self.start]
+            replan = False
 
-            for x, y in blocked:
-                self.grid[y][x] = 1
-                for positions in self.picturePositions.values():
-                    positions.discard((x, y))
+            for (x, y), state in self.robot.readLidar(self.position, cells).items():
+                if state == self.grid[y][x]:
+                    continue
+                self.grid[y][x] = state
+                onPath = (x, y) in self.path
+                if (state == 1 and onPath) or (state == 0 and not onPath):
+                    replan = True
 
-            self.state = "PLAN" if blocked else "MOVE"
+            self.updatePicturePositions()
+            self.state = "PLAN" if replan else "MOVE"
 
         elif self.state == "MOVE":
             nextPosition = self.path[0]

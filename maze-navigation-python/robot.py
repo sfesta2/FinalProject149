@@ -6,10 +6,7 @@ from pathlib import Path
 import cv2
 import rclpy
 from geometry_msgs.msg import Twist, Vector3
-from action_msgs.msg import GoalStatus
 from cv_bridge import CvBridge
-from interfaces.action import MoveByOdom
-from rclpy.action import ActionClient
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
@@ -18,10 +15,13 @@ from sensor_msgs.msg import Image, LaserScan
 from tf2_ros import Buffer, TransformListener
 from nav_msgs.msg import Odometry
 
+from main import loadMap
+
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
 CELL_SIZE = 0.35  # Metres.
+MIN_HITS = 3
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 
@@ -29,9 +29,7 @@ BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 class Robot(Node):
     def __init__(self):
         super().__init__("maze_robot")
-        self.heading, self.scan, self.image, self.goal = 0, None, None, None
-        self.stopping = False
-        self.client = ActionClient(self, MoveByOdom, "/move_by_odom")
+        self.heading, self.scan, self.image = 0, None, None
         self.velocity = self.create_publisher(Twist, "/cmd_vel", 1)
         self.bridge, self.tf = CvBridge(), Buffer()
         self.listener = TransformListener(self.tf, self)
@@ -59,8 +57,16 @@ class Robot(Node):
         except (FileNotFoundError, json.JSONDecodeError):
             return None
 
+        try:
+            loadMap(data)
+            heading = data["heading"]
+        except (ValueError, KeyError, TypeError) as error:
+            print(f"Invalid map: {error}", flush=True)
+            file.unlink()
+            return None
+
         file.unlink()
-        self.heading = data["heading"]
+        self.heading = heading
         return data
 
     
@@ -114,6 +120,7 @@ class Robot(Node):
         #dx and #dy are sin and cos of the ray so that given the 
         #distance we can calculate the coordinates of the interesct point detected by the lidar
         #and decide if it is inside or outside the square
+        hits = 0
         for dx, dy, distance in rays:
             if distance is None:
                 continue
@@ -123,17 +130,13 @@ class Robot(Node):
             y = origin[1] + dy * distance
 
             if x0 <= x < x0 + CELL_SIZE and y0 <= y < y0 + CELL_SIZE:
-                return 1
+                hits += 1
 
-        return 0
+        return int(hits >= MIN_HITS)
 
-    def readLidar(self, position, path):
-        adjacent = {p for p in path if abs(p[0]-position[0]) + abs(p[1]-position[1]) == 1}
-        if not adjacent:
-            return []
+    def readLidar(self, position, cells):
         origin, rays = self.readScan(position)
-        states = {cell: self.cellState(cell, origin, rays) for cell in adjacent}
-        return [cell for cell, state in states.items() if state == 1]
+        return {cell: self.cellState(cell, origin, rays) for cell in cells}
 
     def move(self, position, nextPosition):
         self.face((nextPosition[0]-position[0],
@@ -203,10 +206,6 @@ class Robot(Node):
 
             rclpy.spin_once(self, timeout_sec=0.05)
 
-    def _result(self, future, timeout=30):
-        self._until(future.done, timeout)
-        return future.result()
-
     def _fresh(self, name):
         setattr(self, name, None)
         self.sensorPause = 0.0
@@ -226,26 +225,6 @@ class Robot(Node):
             print(f"{name} resumed", flush=True)
 
         return getattr(self, name)
-
-    def _accepted(self, future):
-        self.goal = future.result()
-        if self.stopping and self.goal.accepted:
-            self.goal.cancel_goal_async()
-
-    def command(self, direction, distance=0.0, angle=0.0):
-        #action: distance in metres, angle in degrees.
-        if not self.client.wait_for_server(timeout_sec=5):
-            raise RuntimeError("Start car_base.launch.py first")
-        goal = MoveByOdom.Goal(direction=direction, distance=float(distance), angle=float(angle))
-        future = self.client.send_goal_async(goal)
-        future.add_done_callback(self._accepted)
-        self.goal = self._result(future, 5)
-        if not self.goal.accepted:
-            raise RuntimeError("Movement rejected")
-        answer = self._result(self.goal.get_result_async())
-        if answer.status != GoalStatus.STATUS_SUCCEEDED or not answer.result.success:
-            raise RuntimeError(answer.result.message)
-        self.goal = None
 
     def readScan(self, position):
         # Convert sensor rays to map coordinates, including the LiDAR's mounting offset.
@@ -277,9 +256,6 @@ class Robot(Node):
         return encoded.tobytes()
 
     def stop(self):
-        self.stopping = True
-        if self.goal is not None and self.goal.accepted:
-            self.goal.cancel_goal_async()
         deadline = time.monotonic() + 1
         while rclpy.ok() and time.monotonic() < deadline:
             self.velocity.publish(Twist())
