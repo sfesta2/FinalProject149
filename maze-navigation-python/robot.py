@@ -1,11 +1,12 @@
 import json
 import math
+import subprocess
 import time
 from pathlib import Path
 
 import cv2
 import rclpy
-from geometry_msgs.msg import Twist, Vector3
+from geometry_msgs.msg import Twist
 from cv_bridge import CvBridge
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -24,6 +25,10 @@ CELL_SIZE = 0.35  # Metres.
 MIN_HITS = 3
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.6
+SLOW_LINEAR_SPEED = 0.03
+SLOW_ANGULAR_SPEED = 0.15
+SLOW_DISTANCE = 0.05
+SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 
@@ -43,13 +48,11 @@ class Robot(Node):
         )
         self.create_subscription(LaserScan, "/scan", lambda msg: setattr(self, "scan", msg), qos)
         self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
-        self.ptz = self.create_publisher(Vector3, "/cmd_ptz_angle", 1)
 
     def resetCamera(self):
-        deadline = time.monotonic() + 1
-        while time.monotonic() < deadline:
-            self.ptz.publish(Vector3(x=80.0, y=-50.0, z=0.0))
-            rclpy.spin_once(self, timeout_sec=0.05)
+        subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
+                        "geometry_msgs/msg/Vector3", "{x: 80.0, y: -50.0, z: 0.0}"],
+                       timeout=15)
 
     def receiveMap(self):
         file = DATA_DIR / "map.json"
@@ -91,7 +94,6 @@ class Robot(Node):
         rotated = 0.0
 
         message = Twist()
-        message.angular.z = sign * ANGULAR_SPEED
         deadline = time.monotonic() + 30
 
         try:
@@ -99,6 +101,8 @@ class Robot(Node):
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Rotation timed out")
 
+                slow = target - sign * rotated < SLOW_ANGLE
+                message.angular.z = sign * (SLOW_ANGULAR_SPEED if slow else ANGULAR_SPEED)
                 self.velocity.publish(message)
                 current = self.readYaw()
                 deadline += self.sensorPause
@@ -147,7 +151,6 @@ class Robot(Node):
         start = self._fresh("odom").pose.pose.position
         distance = 0.0
         message = Twist()
-        message.linear.x = LINEAR_SPEED
         deadline = time.monotonic() + 30
 
         try:
@@ -155,6 +158,8 @@ class Robot(Node):
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Movement timed out")
 
+                slow = CELL_SIZE - distance < SLOW_DISTANCE
+                message.linear.x = SLOW_LINEAR_SPEED if slow else LINEAR_SPEED
                 self.velocity.publish(message)
                 current = self._fresh("odom").pose.pose.position
                 deadline += self.sensorPause
