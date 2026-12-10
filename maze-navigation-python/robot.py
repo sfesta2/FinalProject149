@@ -273,7 +273,12 @@ if __name__ == "__main__":
     try:
         mission = Mission(robot)
         while rclpy.ok():
-            mission.step()
+            try:
+                mission.step()
+            except Exception as error:
+                print(f"Error: {error}", flush=True)
+                robot.velocity.publish(Twist())
+                mission = Mission(robot)
             rclpy.spin_once(robot, timeout_sec=0.05)
     except KeyboardInterrupt:
         pass
