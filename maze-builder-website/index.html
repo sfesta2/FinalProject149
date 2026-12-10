@@ -6,42 +6,161 @@
   <title>Maze builder</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
+  <script src="ui.js" defer></script>
+  <script src="scene3d.js" defer></script>
+  <script src="run.js" defer></script>
 </head>
 <body>
-  <main>
-    <section>
-    <h1 id="heading" tabindex="-1">Maze builder</h1>
-    <p><button id="choose-folder">Choose data folder</button> <span id="folder-name">No folder selected.</span></p>
-    <form id="size-form" novalidate>
-      <label>Columns (X) <input id="width" type="number" min="1" value="10" required></label>
-      <label>Rows (Y) <input id="height" type="number" min="1" value="8" required></label>
-      <label>Targets <select id="target-count">
-        <option value="1">1</option>
-        <option value="2">2</option>
-        <option value="3">3</option>
-        <option value="4">4</option>
-      </select></label>
-      <button>Create grid</button>
-    </form>
-    <div id="editor" hidden>
-      <p id="guide"></p>
-      <p id="direction-controls" hidden><label>Initial heading <select id="start-heading">
-        <option value="" disabled selected>Choose direction</option>
-        <option value="0">Right →</option>
-        <option value="1">Up ↑</option>
-        <option value="2">Left ←</option>
-        <option value="3">Down ↓</option>
-      </select></label></p>
-      <div class="scroll"><div id="grid" role="group" aria-label="Maze grid"></div></div>
-      <p><button id="back">Back</button> <button id="next">Next</button> <button id="new" hidden>New map</button></p>
-    </div>
-    <p id="message" role="status"></p>
+  <main class="stage">
+    <!-- Left: the maze and the robot in 3D -->
+    <section class="scene" id="scene-panel" aria-label="3D view of the maze and the robot">
+      <div class="brand">
+        <strong>Maze Builder</strong>
+        <em>Chuyao, Silvia, Daisy</em>
+      </div>
+      <div class="scene-view">
+        <canvas id="scene" tabindex="0" role="img" aria-label="3D view: a box stands on every wall square and the robot stands on the start square. Drag to turn, scroll to zoom, click a part to see what it is."></canvas>
+        <img id="robot-photo" src="robot.png" width="797" height="716" alt="Our Yahboom MicroROS V2 minicar seen from the side">
+        <div class="tools">
+          <button id="zoom-in" class="tool" aria-label="Zoom in">+</button>
+          <button id="zoom-out" class="tool" aria-label="Zoom out">−</button>
+          <button id="view-robot" class="tool word">Robot</button>
+          <button id="view-maze" class="tool word" hidden>Maze</button>
+          <button id="replay" class="tool word" hidden>Replay run</button>
+        </div>
+      </div>
+      <div class="part" aria-live="polite">
+        <strong id="part-name">Click anything</strong>
+        <p id="part-text">Click a part of the robot or a square of the maze to see what it is.</p>
+      </div>
+      <p class="hint">Drag to turn · scroll or + − to zoom · click to identify</p>
     </section>
-    <aside>
-      <h2>Latest photos</h2>
-      <p id="photo-message" role="status">Choose the data folder to view photos.</p>
-      <div id="photos"></div>
-    </aside>
+
+    <!-- Right: header, numbers, map, results, actions -->
+    <header class="head">
+      <span class="sun round mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="currentColor"/></svg>
+      </span>
+      <button id="back" class="sun round" aria-label="Back">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="title">
+        <h1 id="heading" tabindex="-1">Maze builder</h1>
+        <p class="sub">
+          <span class="progress" id="progress" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+          <span id="step-name">Step 1 of 5 · Size</span>
+        </p>
+      </div>
+      <button id="choose-folder" class="button">Choose data folder</button>
+      <div class="bigstat">
+        <p><strong id="stat-size">10×8</strong><span id="stat-squares">/80 squares</span></p>
+        <small>Maze size</small>
+      </div>
+    </header>
+
+    <section class="work">
+      <ul class="tiles">
+        <li class="tile" id="folder">
+          <small>Data folder</small>
+          <strong id="folder-name">No folder selected.</strong>
+          <p id="desc-folder">Shared with the planner.</p>
+        </li>
+        <li class="tile">
+          <small>Walls</small>
+          <strong id="stat-walls">0%</strong>
+          <p id="desc-walls">Create the grid to start.</p>
+        </li>
+        <li class="tile">
+          <small>Targets</small>
+          <strong id="stat-targets">0/1</strong>
+          <p id="desc-targets">Placed in step 4.</p>
+        </li>
+        <li class="tile">
+          <small>Photos</small>
+          <strong id="stat-photos">0</strong>
+          <p id="desc-photos">Choose the data folder to receive results.</p>
+        </li>
+      </ul>
+
+      <div class="boards">
+        <div class="card map">
+          <h2>Map</h2>
+          <form id="size-form" novalidate>
+            <label class="field"><span>Columns (X)</span> <input id="width" type="number" min="1" value="10" required></label>
+            <label class="field"><span>Rows (Y)</span> <input id="height" type="number" min="1" value="8" required></label>
+            <label class="field"><span>Targets</span> <select id="target-count">
+              <option value="1">1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+            </select></label>
+            <button class="button primary">Create grid</button>
+          </form>
+
+          <div id="editor" hidden>
+            <p id="guide"></p>
+            <p id="direction-controls" hidden><label class="field"><span>Initial heading</span> <select id="start-heading">
+              <option value="" disabled selected>Choose direction</option>
+              <option value="0">Right →</option>
+              <option value="1">Up ↑</option>
+              <option value="2">Left ←</option>
+              <option value="3">Down ↓</option>
+            </select></label></p>
+            <div class="scroll"><div id="grid" role="group" aria-label="Maze grid"></div></div>
+            <ul class="legend" aria-label="Legend">
+              <li><span class="swatch"></span>Open</li>
+              <li><span class="swatch wall"></span>Wall</li>
+              <li><span class="swatch start">S</span>Start</li>
+              <li><span class="swatch target">1</span>Target</li>
+            </ul>
+          </div>
+
+          <p id="message" role="status"></p>
+        </div>
+
+        <section class="card run" id="run" hidden>
+          <h2>Last run</h2>
+          <p id="run-summary" role="status"></p>
+          <svg id="run-map" role="img"></svg>
+          <ul class="legend" aria-label="Legend">
+            <li><span class="swatch route"></span>Route driven</li>
+            <li><span class="swatch freed"></span>Mapped as wall, found open</li>
+            <li><span class="swatch blocked"></span>Mapped as open, found blocked</li>
+          </ul>
+        </section>
+
+        <aside class="tile photos">
+          <h2>Latest photos</h2>
+          <p id="photo-message" role="status">Choose the data folder to view photos.</p>
+          <div id="photos"></div>
+        </aside>
+      </div>
+
+      <div class="bar">
+        <button id="new" class="button" hidden>New map</button>
+        <button id="next" class="button primary">Next</button>
+        <button class="sun round info" popovertarget="how" aria-label="How a run works">i</button>
+      </div>
+    </section>
+
+    <div id="how" popover>
+      <h2>How a run works</h2>
+      <ol>
+        <li>
+          <strong>Draw the map you expect</strong>
+          <span>Walls are the robot's first guess and can be off. Only the start and the targets have to be exact.</span>
+        </li>
+        <li>
+          <strong>The robot plans, scans and re-plans</strong>
+          <span>It plans a route with A*, moves one square, scans around it with LiDAR, and re-plans whenever the real maze differs from the map.</span>
+        </li>
+        <li>
+          <strong>Results come back here</strong>
+          <span>It photographs every target and drives back to the start. The photos and the route it took then appear on this page.</span>
+        </li>
+      </ol>
+      <button class="button primary" popovertarget="how" popovertargetaction="hide">Close</button>
+    </div>
   </main>
 </body>
 </html>
