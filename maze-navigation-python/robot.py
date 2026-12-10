@@ -46,8 +46,6 @@ class Robot(Node):
         self.ptz = self.create_publisher(Vector3, "/cmd_ptz_angle", 1)
 
     def resetCamera(self):
-        # Wait until the robot can receive the camera command
-        self._until(lambda: self.ptz.get_subscription_count() > 0)
         deadline = time.monotonic() + 1
         while time.monotonic() < deadline:
             self.ptz.publish(Vector3(x=80.0, y=-50.0, z=0.0))
