@@ -22,6 +22,8 @@ DATA_DIR.mkdir(exist_ok=True)
 
 CELL_SIZE = 0.35  # Metres.
 MIN_HITS = 3
+LINEAR_SPEED = 0.12
+ANGULAR_SPEED = 0.6
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 
@@ -42,13 +44,14 @@ class Robot(Node):
         self.create_subscription(LaserScan, "/scan", lambda msg: setattr(self, "scan", msg), qos)
         self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
         self.ptz = self.create_publisher(Vector3, "/cmd_ptz_angle", 1)
-        self.resetCamera()
 
     def resetCamera(self):
         # Wait until the robot can receive the camera command
         self._until(lambda: self.ptz.get_subscription_count() > 0)
-        # Move the camera to its centre position
-        self.ptz.publish(Vector3(x=0.0, y=-45.0, z=0.0))
+        deadline = time.monotonic() + 1
+        while time.monotonic() < deadline:
+            self.ptz.publish(Vector3(x=80.0, y=-50.0, z=0.0))
+            rclpy.spin_once(self, timeout_sec=0.05)
 
     def receiveMap(self):
         file = DATA_DIR / "map.json"
@@ -67,6 +70,7 @@ class Robot(Node):
 
         file.unlink()
         self.heading = heading
+        self.resetCamera()
         return data
 
     
@@ -89,7 +93,7 @@ class Robot(Node):
         rotated = 0.0
 
         message = Twist()
-        message.angular.z = sign * 0.3
+        message.angular.z = sign * ANGULAR_SPEED
         deadline = time.monotonic() + 30
 
         try:
@@ -145,7 +149,7 @@ class Robot(Node):
         start = self._fresh("odom").pose.pose.position
         distance = 0.0
         message = Twist()
-        message.linear.x = 0.06
+        message.linear.x = LINEAR_SPEED
         deadline = time.monotonic() + 30
 
         try:
