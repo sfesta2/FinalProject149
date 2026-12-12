@@ -44,6 +44,7 @@ class Mission:
         self.robot = robot
         self.state = "WAIT_FOR_MAP"
         self.grid, self.path, self.pictures = [], [], []
+        self.original, self.visited = [], []
         self.position, self.start = None, None
         self.targets, self.remaining = (), ()
         self.picturePositions = {}
@@ -67,6 +68,8 @@ class Mission:
                 return
 
             self.grid, self.start, self.targets = loadMap(data)
+            self.original = [row[:] for row in self.grid]
+            self.visited = [self.start]
             self.position = self.start
             self.remaining = self.targets
             self.path, self.pictures = [], []
@@ -108,6 +111,7 @@ class Mission:
             nextPosition = self.path[0]
             self.robot.move(self.position, nextPosition)
             self.position = self.path.pop(0)
+            self.visited.append(self.position)
             self.state = "CHECK_TARGET"
 
         elif self.state == "CHECK_TARGET":
@@ -140,6 +144,13 @@ class Mission:
 
         elif self.state == "SEND":
             self.robot.sendPictures(self.pictures)
+            self.robot.sendRun({
+                "map": [[new if new == old else new + 2 for new, old in zip(row, oldRow)]
+                        for row, oldRow in zip(self.grid, self.original)],
+                "path": [list(cell) for cell in self.visited],
+                "start": list(self.start),
+                "targets": [list(target) for target in self.targets]
+            })
             self.state = "WAIT_FOR_MAP"
 
 

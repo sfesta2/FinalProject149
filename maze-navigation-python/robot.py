@@ -70,6 +70,7 @@ class Robot(Node):
             return None
 
         file.unlink()
+        (DATA_DIR / "run.json").unlink(missing_ok=True)
         self.heading = heading
         self.resetCamera()
         return data
@@ -196,6 +197,9 @@ class Robot(Node):
             json.dumps(records), encoding="utf-8"
         )
         
+
+    def sendRun(self, run):
+        (DATA_DIR / "run.json").write_text(json.dumps(run), encoding="utf-8")
 
     # ROS connections 
     def _until(self, ready, timeout=5):
