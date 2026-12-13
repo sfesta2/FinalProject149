@@ -301,7 +301,10 @@ if __name__ == "__main__":
     import argparse
     from main import Mission
     parser = argparse.ArgumentParser()
-    parser.add_argument("--stickers", action="store_true", help="Confirm photos with the desktop sticker detector")
+    parser.add_argument("--no-stickers", action="store_false", dest="stickers",
+                        help="Take ordinary photos without the desktop detector")
+    parser.add_argument("--stickers", action="store_true", dest="stickers", help=argparse.SUPPRESS)
+    parser.set_defaults(stickers=True)
     args, ros_args = parser.parse_known_args()
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
     robot = Robot(args.stickers)

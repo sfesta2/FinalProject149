@@ -1,18 +1,18 @@
 """Camera relay run on the ROS host by service.py over SSH."""
 import base64
+import fcntl
 import json
 from pathlib import Path
+import os
+import select
 import signal
 import subprocess
 import struct
 import sys
 import time
 
-import cv2
 import rclpy
-from cv_bridge import CvBridge
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from sensor_msgs.msg import Image
 from std_msgs.msg import String
 
 
@@ -20,20 +20,50 @@ def main():
     rclpy.init()
     node = rclpy.create_node("sticker_camera_relay")
     qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-    publisher = node.create_publisher(String, "/maze/stickers", qos)
-    bridge = CvBridge()
     frame = None
 
     def receive(msg):
         nonlocal frame
         frame = msg
 
-    node.create_subscription(Image, "/camera/image_raw", receive, qos)
+    def navigation_running():
+        endpoints = node.get_subscriptions_info_by_topic("/maze/stickers")
+        return any(endpoint.node_name == "maze_robot" for endpoint in endpoints)
+
+    # Only one process may publish detections for a domain on this Linux host.
+    lock_dir = Path.home() / ".cache" / "maze-stickers"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    domain = int(os.environ.get("ROS_DOMAIN_ID", "0"))
+    lease = (lock_dir / f"relay-{domain}.lock").open("a")
+    watch = sys.argv[1:] == ["--watch"]
     stamp, jpeg = 0, None
     last_send = 0.0
     navigation = None
     try:
-        if len(sys.argv) > 1:
+        while True:
+            if not rclpy.ok():
+                return
+            if watch and select.select([sys.stdin.buffer], [], [], 0)[0]:
+                return  # Desktop disconnected while idle.
+            if not watch or navigation_running():
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if not watch:
+                        raise RuntimeError("A sticker relay is already running in this ROS domain.")
+            rclpy.spin_once(node, timeout_sec=0.5)
+
+        import cv2
+        from cv_bridge import CvBridge
+        from sensor_msgs.msg import Image
+        bridge = CvBridge()
+        publisher = node.create_publisher(String, "/maze/stickers", qos)
+        node.create_subscription(Image, "/camera/image_raw", receive, qos)
+        if watch:
+            sys.stdout.buffer.write(b"READY\n")
+            sys.stdout.buffer.flush()
+        elif len(sys.argv) > 1:
             entry = Path(sys.argv[1]).expanduser() / "maze-navigation-python" / "robot.py"
             if not entry.is_file():
                 raise FileNotFoundError(entry)
@@ -45,6 +75,8 @@ def main():
             navigation = subprocess.Popen([sys.executable, str(entry), "--stickers"],
                                           stdin=subprocess.DEVNULL, stdout=sys.stderr)
         for reply in sys.stdin.buffer:
+            if watch and not navigation_running():
+                break
             if navigation is not None and navigation.poll() is not None:
                 raise RuntimeError(f"Navigation exited with code {navigation.returncode}")
             # The desktop replies to the previous JPEG before requesting another.
@@ -81,8 +113,10 @@ def main():
         if navigation is not None and navigation.poll() is None:
             navigation.send_signal(signal.SIGINT)
             navigation.wait(timeout=4)
+        lease.close()
         node.destroy_node()
-        rclpy.shutdown()
+        if rclpy.ok():
+            rclpy.shutdown()
 
 
 if __name__ == "__main__":

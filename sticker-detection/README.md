@@ -15,21 +15,31 @@ The image command draws the boxes and prints their coordinates in the original i
 
 ## Live robot camera
 
-In the desktop Python environment above, start the preview from `sticker-detection/`:
+On the ROS host, start navigation with the usual command from the repository root:
 
 ```sh
-python service.py yahboom@172.20.10.5
+python3 maze-navigation-python/robot.py
 ```
 
-The window shows the camera image, sticker boxes and pixel offsets. The program starts a small relay over SSH on the ROS 2 Humble host (domain 40). It subscribes to the existing `/camera/image_raw` topic and sends the latest frame as JPEG, at most 10 times per second. YOLO runs on the desktop. Press Q in the window or Ctrl-C in the terminal to stop. Use `--no-window` for headless operation.
+The paired Mac opens the YOLO preview when the navigation node appears. When that process exits, the Mac closes the preview and releases the model. The camera can stay idle between runs. To run the original photo-only mode, add `--no-stickers`.
 
-To start the preview **and a navigation mission** together, supply the path to this checkout on the ROS host. The normal camera and base drivers should already be running. A pending `data/map.json` can start the robot immediately.
+### Pair the Mac once
+
+In the desktop Python environment above, from `sticker-detection/`, check that SSH works without a password prompt, then install the login agent:
 
 ```sh
-python service.py yahboom@172.20.10.5 --nav-dir /path/to/FinalProject149
+ssh -o BatchMode=yes yahboom@172.20.10.5 true
+python service.py yahboom@172.20.10.5 --install
 ```
 
-If you start navigation separately, use the preview command above and run `python3 maze-navigation-python/robot.py --stickers` on the ROS host. Use one navigation process per robot. Closing the desktop program also stops a navigation process started with `--nav-dir`.
+If you currently use a password, connect to the robot network and use `ssh-copy-id yahboom@172.20.10.5` with your SSH public key, then repeat the check. The Mac must be logged in and able to reach the VM. The agent retries after network interruptions and uses ROS domain 40 (`--domain` to override). It subscribes to the VM's existing camera topic only while navigation requests detection. Logs are in `~/Library/Logs/maze-stickers.log`. Rerun the install command if you move the checkout or Python environment.
+
+For a manual camera preview, run `python service.py yahboom@172.20.10.5` before navigation. Only one relay streams the camera per domain. To remove the login agent:
+
+```sh
+launchctl bootout "gui/$(id -u)/org.finalproject149.sticker-watch"
+rm ~/Library/LaunchAgents/org.finalproject149.sticker-watch.plist
+```
 
 At each marked wall the robot stops, faces the wall and uses the pan/tilt camera to center a visible sticker. Maps specify wall cells, so any of the five sticker classes can confirm a target. After five fresh centered detections it keeps that frame with its box and center, and resumes the route. If 15 seconds pass without confirmation, it pauses with the target still pending. After restoring the detector or moving the sticker into view, retry from the ROS host in the mission's domain:
 
