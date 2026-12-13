@@ -22,7 +22,7 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
 CELL_SIZE = 0.35  # Metres.
-MIN_HITS = 3
+MIN_HITS = 1
 HIT_MARGIN = 0.05
 SIDE_MARGIN = 0.03
 SCANS = 3
@@ -35,7 +35,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.03
+TURN_SHIFT = 0.035
 YAW_TOLERANCE = math.radians(1)
 HEADING_GAIN = 1.0
 
