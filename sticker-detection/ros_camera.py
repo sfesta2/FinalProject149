@@ -1,4 +1,4 @@
-"""Relay camera frames over SSH while navigation is stopped at a sticker target."""
+"""Read photo-stop camera frames locally or relay them to a desktop preview."""
 import argparse
 import base64
 import fcntl
@@ -35,7 +35,7 @@ def snapshot_url(node):
         node.destroy_client(client)
 
 
-def relay_target(node, qos, publisher, requested):
+def relay_target(node, qos, publisher, requested, infer=None):
     import cv2
     from cv_bridge import CvBridge
     from sensor_msgs.msg import Image
@@ -53,7 +53,7 @@ def relay_target(node, qos, publisher, requested):
     snapshot_stamp = None
     try:
         while rclpy.ok() and requested():
-            if select.select([sys.stdin.buffer], [], [], 0)[0]:
+            if infer is None and select.select([sys.stdin.buffer], [], [], 0)[0]:
                 return False  # EOF from desktop; it only replies after a frame.
             rclpy.spin_once(node, timeout_sec=0.1)
             jpeg = None
@@ -88,13 +88,16 @@ def relay_target(node, qos, publisher, requested):
                     snapshot_stamp = device_stamp
             if jpeg is None or not requested():
                 continue
-            sys.stdout.buffer.write(struct.pack("!QI", stamp, len(jpeg)) + jpeg)
-            sys.stdout.buffer.flush()
-            line = sys.stdin.buffer.readline()
-            if not line:
-                return False
-            if requested():
+            if infer is None:
+                sys.stdout.buffer.write(struct.pack("!QI", stamp, len(jpeg)) + jpeg)
+                sys.stdout.buffer.flush()
+                line = sys.stdin.buffer.readline()
+                if not line:
+                    return False
                 result = json.loads(line)
+            else:
+                result = infer(jpeg, stamp)
+            if requested():
                 result["stamp_ns"] = stamp
                 if result["found"] and publisher.get_subscription_count():
                     result["jpeg"] = base64.b64encode(jpeg).decode("ascii")
@@ -137,7 +140,7 @@ def main():
                 rclpy.spin_once(node, timeout_sec=0.1)
                 if "maze_robot" in node.get_node_names():
                     raise RuntimeError("Navigation is already running. Omit --nav-dir.")
-            navigation = subprocess.Popen([sys.executable, str(entry), "--stickers"],
+            navigation = subprocess.Popen([sys.executable, str(entry), "--external-stickers"],
                                           stdin=subprocess.DEVNULL, stdout=sys.stderr)
         with (lock_dir / f"relay-{domain}.lock").open("a") as lease:
             while rclpy.ok():
