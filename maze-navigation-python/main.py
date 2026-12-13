@@ -61,6 +61,15 @@ class Mission:
             for target in self.targets
         }
 
+    def run(self):
+        return {
+            "map": [[new if new == old else new + 2 for new, old in zip(row, oldRow)]
+                    for row, oldRow in zip(self.grid, self.original)],
+            "path": [list(cell) for cell in self.visited],
+            "start": list(self.start),
+            "targets": [list(target) for target in self.targets]
+        }
+
     def step(self):
         if self.state == "WAIT_FOR_MAP":
             data = self.robot.receiveMap()
@@ -144,13 +153,7 @@ class Mission:
 
         elif self.state == "SEND":
             self.robot.sendPictures(self.pictures)
-            self.robot.sendRun({
-                "map": [[new if new == old else new + 2 for new, old in zip(row, oldRow)]
-                        for row, oldRow in zip(self.grid, self.original)],
-                "path": [list(cell) for cell in self.visited],
-                "start": list(self.start),
-                "targets": [list(target) for target in self.targets]
-            })
+            self.robot.sendRun(self.run())
             self.state = "WAIT_FOR_MAP"
 
 

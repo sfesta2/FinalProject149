@@ -288,6 +288,8 @@ if __name__ == "__main__":
             except Exception as error:
                 print(f"Error: {error}", flush=True)
                 robot.velocity.publish(Twist())
+                if mission.grid:
+                    robot.sendRun(mission.run())
                 mission = Mission(robot)
             rclpy.spin_once(robot, timeout_sec=0.05)
     except KeyboardInterrupt:
