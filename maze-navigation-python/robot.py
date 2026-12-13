@@ -33,7 +33,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.035
+TURN_SHIFT = 0.04
 
 
 class Robot(Node):
@@ -88,12 +88,13 @@ class Robot(Node):
 
     def face(self, direction):
         newHeading = DIRECTIONS.index(direction)
-        quarters = (newHeading - self.heading + 2) % 4 - 2
-        if quarters == 0:
-            return
+        while self.heading != newHeading:
+            quarters = (newHeading - self.heading + 2) % 4 - 2
+            self.turn(1 if quarters > 0 else -1)
+            self.forward(TURN_SHIFT)
 
-        sign = 1 if quarters > 0 else -1
-        target = abs(quarters) * math.pi / 2
+    def turn(self, sign):
+        target = math.pi / 2
         previous = self.readYaw()
         rotated = 0.0
 
@@ -120,7 +121,7 @@ class Robot(Node):
         finally:
             self.velocity.publish(Twist())
 
-        self.heading = newHeading
+        self.heading = (self.heading + sign) % 4
         
 
     def cellState(self, cell, origin, rays):
@@ -150,11 +151,7 @@ class Robot(Node):
         return {cell: self.cellState(cell, origin, rays) for cell in cells}
 
     def move(self, position, nextPosition):
-        direction = (nextPosition[0]-position[0], nextPosition[1]-position[1])
-        turned = DIRECTIONS[self.heading] != direction
-        self.face(direction)
-        if turned:
-            self.forward(TURN_SHIFT)
+        self.face((nextPosition[0]-position[0], nextPosition[1]-position[1]))
         self.forward(CELL_SIZE)
 
     def forward(self, length):
