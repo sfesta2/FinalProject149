@@ -1,1 +1,11 @@
 __pycache__/
+
+# Files the interface and the robot exchange. A map left here starts a mission
+# as soon as the robot program starts, so they are never committed.
+data/map.json
+data/results.json
+data/run.json
+data/target-*.jpg
+
+# Local editor and assistant settings.
+.claude/
