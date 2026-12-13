@@ -21,7 +21,7 @@ from main import loadMap
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
-CELL_SIZE = 0.35  # Metres.
+CELL_SIZE = 0.40  # Metres.
 MIN_HITS = 3
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.6
