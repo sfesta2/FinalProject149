@@ -70,6 +70,18 @@ class Mission:
             "targets": [list(target) for target in self.targets]
         }
 
+    def recordPicture(self, image):
+        self.pictures.append({
+            "target": self.targets.index(self.target) + 1,
+            "position": self.target,
+            "image": image
+        })
+
+        self.remaining = tuple(
+            target for target in self.remaining if target != self.target
+        )
+        self.state = "CHECK_TARGET"
+
     def step(self):
         if self.state == "WAIT_FOR_MAP":
             data = self.robot.receiveMap()
@@ -135,19 +147,20 @@ class Mission:
             )
             self.state = "PHOTO" if self.target is not None else "CHECK_DONE"
 
+            if self.target is not None and getattr(self.robot, "stickers", None):
+                self.robot.faceTarget(self.position, self.target)
+                self.robot.stickers.start()
+                self.state = "SEARCH_STICKER"
+
+        elif self.state in ("SEARCH_STICKER", "ALIGN_STICKER", "PHOTO_PAUSED"):
+            self.state, image = self.robot.stickers.step(self.state)
+            if image is not None:
+                self.recordPicture(image)
+
         elif self.state == "PHOTO":
             image = self.robot.takePicture(self.position, self.target)
 
-            self.pictures.append({
-                "target": self.targets.index(self.target) + 1,
-                "position": self.target,
-                "image": image
-            })
-
-            self.remaining = tuple(
-                target for target in self.remaining if target != self.target
-            )
-            self.state = "CHECK_TARGET"
+            self.recordPicture(image)
 
         elif self.state == "CHECK_DONE":
             if not self.remaining and self.position == self.start:

@@ -13,6 +13,30 @@ python detect.py --source sample.jpg --no-window --save result.jpg
 
 The image command draws the boxes and prints their coordinates in the original image. For a video, use `--source clip.mp4 --target candy --jsonl --no-window --save result.mp4`. Each frame reports the selected box's center and its pixel offset from the image center. Positive offsets mean right and down. The default confidence threshold is 0.40. The target must stay within 5% of the frame width and height from center for five consecutive frames to set `found`.
 
+## Live robot camera
+
+In the desktop Python environment above, start the preview from `sticker-detection/`:
+
+```sh
+python service.py yahboom@172.20.10.5
+```
+
+The window shows the camera image, sticker boxes and pixel offsets. The program starts a small relay over SSH on the ROS 2 Humble host (domain 40). It subscribes to the existing `/camera/image_raw` topic and sends the latest frame as JPEG, at most 10 times per second. YOLO runs on the desktop. Press Q in the window or Ctrl-C in the terminal to stop. Use `--no-window` for headless operation.
+
+To start the preview **and a navigation mission** together, supply the path to this checkout on the ROS host. The normal camera and base drivers should already be running. A pending `data/map.json` can start the robot immediately.
+
+```sh
+python service.py yahboom@172.20.10.5 --nav-dir /path/to/FinalProject149
+```
+
+If you start navigation separately, use the preview command above and run `python3 maze-navigation-python/robot.py --stickers` on the ROS host. Use one navigation process per robot. Closing the desktop program also stops a navigation process started with `--nav-dir`.
+
+At each marked wall the robot stops, faces the wall and uses the pan/tilt camera to center a visible sticker. Maps specify wall cells, so any of the five sticker classes can confirm a target. After five fresh centered detections it keeps that frame with its box and center, and resumes the route. If 15 seconds pass without confirmation, it pauses with the target still pending. After restoring the detector or moving the sticker into view, retry from the ROS host in the mission's domain:
+
+```sh
+ros2 service call /maze/retry_photo std_srvs/srv/Trigger '{}'
+```
+
 ## Training
 
 ```sh
