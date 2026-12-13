@@ -277,6 +277,8 @@ input, select {
 
 /* Last run */
 #run-summary { font-size: 0.9rem; }
+/* A run that stopped early is flagged like the map's own warnings. */
+.run.failed #run-summary { padding: 9px 12px; background: #fdf1c9; }
 #run-map { display: block; width: 100%; height: auto; }
 #run-map rect { fill: var(--square); stroke: var(--square-line); rx: 0; }
 #run-map .wall rect { fill: var(--ink); stroke: var(--ink); }

@@ -6,7 +6,8 @@
 // map uses 0 free, 1 wall, 2 mapped as a wall but found free, 3 mapped as free
 // but found blocked. path is every square the robot was on, in order, with
 // [x, y] counted from the top-left like map.json. "start" and "targets" are
-// optional and use the same shape as map.json.
+// optional and use the same shape as map.json. "error" is set when the run
+// stopped early; a file with only "error" means the run never started.
 (() => {
   const RUN_FILE = "run.json";
   const UNIT = 40; // SVG units per square
@@ -95,7 +96,8 @@
     const differences = [];
     if (changed.freed) differences.push(plural(changed.freed, "mapped wall") + " turned out to be open");
     if (changed.blocked) differences.push(plural(changed.blocked, "open square") + " turned out to be blocked");
-    summary.textContent = "The robot made " + plural(moves, "move") + ". " +
+    summary.textContent = (run.error ? "The run did not go as planned. " + run.error + ". " : "") +
+      "The robot made " + plural(moves, "move") + ". " +
       (differences.length ? "Compared with your map, " + differences.join(" and ") + "." : "The maze matched your map.");
     picture.setAttribute("aria-label", "Maze as the robot found it, with its route. " + summary.textContent);
   }
@@ -116,10 +118,17 @@
     if (dataFolder === shownFolder && file.lastModified === shownVersion) return;
     try {
       const run = JSON.parse(await file.text());
-      draw(run);
+      const started = Boolean(run.map);
+      if (started) draw(run);
+      else if (run.error) summary.textContent = "The robot could not start the run. " + run.error + ".";
+      else throw new Error("no map");
+      // Without a map there is only the message to show.
+      picture.style.display = started ? "" : "none";
+      panel.querySelector(".legend").style.display = started ? "" : "none";
+      panel.classList.toggle("failed", Boolean(run.error));
       panel.hidden = false;
       // The 3D view listens for this to show the same run.
-      document.dispatchEvent(new CustomEvent("maze-run", { detail: run }));
+      document.dispatchEvent(new CustomEvent("maze-run", { detail: started ? run : null }));
       shownFolder = dataFolder;
       shownVersion = file.lastModified;
     } catch {
