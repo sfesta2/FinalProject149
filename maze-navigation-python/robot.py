@@ -56,9 +56,12 @@ class Robot(Node):
         self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
 
     def resetCamera(self):
-        subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
-                        "geometry_msgs/msg/Vector3", "{x: 80.0, y: -75.0, z: 0.0}"],
-                       timeout=15)
+        try:
+            subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
+                            "geometry_msgs/msg/Vector3", "{x: 80.0, y: -75.0, z: 0.0}"],
+                           timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
 
     def receiveMap(self):
         file = DATA_DIR / "map.json"
