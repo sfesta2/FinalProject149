@@ -31,6 +31,7 @@ SLOW_DISTANCE = 0.05
 SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
+LIDAR_OFFSET = -0.035
 
 
 class Robot(Node):
@@ -243,12 +244,12 @@ class Robot(Node):
         scan = self._fresh("scan")
         self._until(lambda: self.tf.can_transform(BASE_FRAME, scan.header.frame_id, Time()))
         transform = self.tf.lookup_transform(BASE_FRAME, scan.header.frame_id, Time()).transform
-        q, t = transform.rotation, transform.translation
+        q = transform.rotation
         a, b = 1 - 2*(q.y*q.y + q.z*q.z), 2*(q.x*q.y - q.z*q.w)
         c, d = 2*(q.x*q.y + q.z*q.w), 1 - 2*(q.x*q.x + q.z*q.z)
         cosine, sine = math.cos(self.heading*math.pi/2), math.sin(self.heading*math.pi/2)
-        origin = ((position[0]+0.5)*CELL_SIZE + cosine*t.x - sine*t.y,
-                  (position[1]+0.5)*CELL_SIZE - sine*t.x - cosine*t.y)
+        origin = ((position[0]+0.5)*CELL_SIZE + cosine*LIDAR_OFFSET,
+                  (position[1]+0.5)*CELL_SIZE - sine*LIDAR_OFFSET)
         rays = []
         for i, distance in enumerate(scan.ranges):
             angle = scan.angle_min + i*scan.angle_increment
