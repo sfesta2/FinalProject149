@@ -63,7 +63,7 @@ class Mission:
 
     def run(self):
         return {
-            "map": [[new if new == old else new + 2 for new, old in zip(row, oldRow)]
+            "map": [[min(new, 1) + 2 * (min(new, 1) != old) for new, old in zip(row, oldRow)]
                     for row, oldRow in zip(self.grid, self.original)],
             "path": [list(cell) for cell in self.visited],
             "start": list(self.start),
@@ -102,16 +102,17 @@ class Mission:
             self.state = "SCAN" if self.path else "CHECK_DONE"
 
         elif self.state == "SCAN":
-            cells = [cell for cell in self.neighbours(self.position) if cell not in self.targets and cell != self.start]
+            cells = [(x, y) for x, y in self.neighbours(self.position)
+                     if (x, y) not in self.targets and (x, y) != self.start and self.grid[y][x] != 2]
             replan = False
-            readings = self.robot.readLidar(self.position, cells)
+            readings = {cell: 2 * state for cell, state in self.robot.readLidar(self.position, cells).items()}
             changed = [(x, y) for (x, y), state in readings.items() if state != self.grid[y][x]]
             confirmed = self.robot.readLidar(self.position, changed) if changed else {}
 
             for (x, y), state in confirmed.items():
-                if state != readings[(x, y)]:
+                if 2 * state != readings[(x, y)]:
                     continue
-                self.grid[y][x] = state
+                self.grid[y][x] = 2 * state
                 onPath = (x, y) in self.path
                 if (state == 1 and onPath) or (state == 0 and not onPath):
                     replan = True
