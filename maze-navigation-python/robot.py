@@ -27,15 +27,17 @@ HIT_MARGIN = 0.05
 SIDE_MARGIN = 0.03
 SCANS = 3
 LINEAR_SPEED = 0.12
-ANGULAR_SPEED = 0.6
+ANGULAR_SPEED = 0.45
 SLOW_LINEAR_SPEED = 0.03
 SLOW_ANGULAR_SPEED = 0.15
-SLOW_DISTANCE = 0.05
+SLOW_DISTANCE = 0.08
 SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
 TURN_SHIFT = 0.03
+YAW_TOLERANCE = math.radians(1)
+HEADING_GAIN = 1.0
 
 
 class Robot(Node):
@@ -81,6 +83,7 @@ class Robot(Node):
         file.unlink()
         (DATA_DIR / "run.json").unlink(missing_ok=True)
         self.heading = heading
+        self.yaw0 = self.readYaw() - heading * math.pi / 2
         self.resetCamera()
         return data
 
@@ -92,6 +95,10 @@ class Robot(Node):
             1 - 2 * (q.y*q.y + q.z*q.z)
         )
 
+    def yawError(self):
+        error = self.yaw0 + self.heading * math.pi / 2 - self.readYaw()
+        return math.atan2(math.sin(error), math.cos(error))
+
     def face(self, direction):
         newHeading = DIRECTIONS.index(direction)
         while self.heading != newHeading:
@@ -100,34 +107,21 @@ class Robot(Node):
             self.forward(TURN_SHIFT)
 
     def turn(self, sign):
-        target = math.pi / 2
-        previous = self.readYaw()
-        rotated = 0.0
-
+        self.heading = (self.heading + sign) % 4
         message = Twist()
         deadline = time.monotonic() + 30
 
         try:
-            while sign * rotated < target - math.radians(2):
+            while abs(error := self.yawError()) > YAW_TOLERANCE:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Rotation timed out")
-
-                slow = target - sign * rotated < SLOW_ANGLE
-                message.angular.z = sign * (SLOW_ANGULAR_SPEED if slow else ANGULAR_SPEED)
-                self.velocity.publish(message)
-                current = self.readYaw()
                 deadline += self.sensorPause
 
-                # Accumulate yaw changes correctly across -pi/+pi.
-                rotated += math.atan2(
-                    math.sin(current - previous),
-                    math.cos(current - previous)
-                )
-                previous = current
+                speed = SLOW_ANGULAR_SPEED if abs(error) < SLOW_ANGLE else ANGULAR_SPEED
+                message.angular.z = math.copysign(speed, error)
+                self.velocity.publish(message)
         finally:
             self.velocity.publish(Twist())
-
-        self.heading = (self.heading + sign) % 4
         
 
     def cellState(self, cell, origin, rays):
@@ -181,6 +175,7 @@ class Robot(Node):
 
                 slow = length - distance < SLOW_DISTANCE
                 message.linear.x = SLOW_LINEAR_SPEED if slow else LINEAR_SPEED
+                message.angular.z = HEADING_GAIN * self.yawError()
                 self.velocity.publish(message)
                 current = self._fresh("odom").pose.pose.position
                 deadline += self.sensorPause
