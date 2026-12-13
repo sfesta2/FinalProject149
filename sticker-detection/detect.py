@@ -44,8 +44,9 @@ def overlap(a, b):
 
 
 class CenterTracker:
-    def __init__(self, target=None, tolerance=0.05, frames=5):
+    def __init__(self, target=None, tolerance=0.05, frames=5, horizontal_only=False):
         self.target, self.tolerance, self.frames = target, tolerance, frames
+        self.horizontal_only = horizontal_only
         self.previous = None
         self.streak = 0
         self.frame_size = None
@@ -64,7 +65,8 @@ class CenterTracker:
             selected = min(candidates, default=None,
                            key=lambda d: math.hypot(d["offset_px"][0] / w, d["offset_px"][1] / h))
         self.previous, self.frame_size = selected, (w, h)
-        tx, ty = self.tolerance * w, self.tolerance * h
+        tx = self.tolerance * w
+        ty = h / 2 if self.horizontal_only else self.tolerance * h
         aligned = False
         if selected is not None:
             dx, dy = selected["offset_px"]

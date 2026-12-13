@@ -11,29 +11,44 @@ from std_srvs.srv import Trigger
 
 
 HOME = (80.0, -75.0)
+PAN_MIN = max(-90.0, HOME[0] - 45.0)
+PAN_MAX = min(90.0, HOME[0] + 45.0)
+SCAN_STEP = 10.0
+PAN_GAIN = 35.0
+SETTLE_NS = 400_000_000
 
 
 class StickerCamera:
     def __init__(self, node):
         self.node = node
         self.ptz = node.create_publisher(Vector3, "/cmd_ptz_angle", 1)
-        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-        node.create_subscription(String, "/maze/stickers", self.receive, qos)
+        self.subscription = None
         node.create_service(Trigger, "/maze/retry_photo", self.retry)
-        self.angles = HOME
+        self.pan = HOME[0]
         self.latest = None
-        self.active = self.paused = False
+        self.paused = False
 
     def receive(self, msg):
-        if self.active:
-            self.latest = json.loads(msg.data)
+        self.latest = json.loads(msg.data)
 
     def start(self):
-        self.active, self.paused = True, False
+        self.paused = False
         self.latest = None
         self.streak = 0
-        self.deadline = time.monotonic() + 15
-        self.after = self.node.get_clock().now().nanoseconds + 400_000_000
+        self.direction = 1
+        self.deadline = time.monotonic() + 30
+        self.point(HOME[0])
+        self.after = self.node.get_clock().now().nanoseconds + SETTLE_NS
+        qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        self.subscription = self.node.create_subscription(String, "/maze/stickers", self.receive, qos)
+
+    def stop(self):
+        self.paused = False
+        if self.subscription is not None:
+            self.node.destroy_subscription(self.subscription)
+            self.subscription = None
+            self.point(HOME[0])
+        self.latest = None
 
     def retry(self, request, response):
         response.success = self.paused
@@ -42,18 +57,26 @@ class StickerCamera:
             self.start()
         return response
 
-    def point(self, pan, tilt):
-        angles = (max(-90.0, min(90.0, pan)), max(-90.0, min(20.0, tilt)))
-        if angles != self.angles:
-            self.ptz.publish(Vector3(x=angles[0], y=angles[1], z=0.0))
-            self.angles = angles
-            self.after = self.node.get_clock().now().nanoseconds + 400_000_000
+    def point(self, pan):
+        pan = max(PAN_MIN, min(PAN_MAX, pan))
+        if pan != self.pan:
+            self.ptz.publish(Vector3(x=pan, y=HOME[1], z=0.0))
+            self.pan = pan
+            self.after = self.node.get_clock().now().nanoseconds + SETTLE_NS
+
+    def sweep(self):
+        if self.pan >= PAN_MAX:
+            self.direction = -1
+        elif self.pan <= PAN_MIN:
+            self.direction = 1
+        self.point(self.pan + self.direction * SCAN_STEP)
 
     def step(self, state):
         if self.paused:
             return "PHOTO_PAUSED", None
         if time.monotonic() >= self.deadline:
-            self.active, self.paused = False, True
+            self.stop()
+            self.paused = True
             self.node.get_logger().warning("Sticker unconfirmed. Run /maze/retry_photo to retry.")
             return "PHOTO_PAUSED", None
 
@@ -68,19 +91,17 @@ class StickerCamera:
         box = result["selected"]
         if box is None:
             self.streak = 0
+            self.sweep()
             return "SEARCH_STICKER", None
 
         if not result["aligned"]:
             self.streak = 0
-            w, h = result["frame_size"]
-            dx, dy = box["offset_px"]
-            # Move only the axes outside the detector's 5% center tolerance.
-            pan_step = max(-5, min(5, 35 * dx / w)) if abs(dx) > 0.05 * w else 0
-            tilt_step = max(-5, min(5, 35 * dy / h)) if abs(dy) > 0.05 * h else 0
-            self.point(self.angles[0] + pan_step, self.angles[1] - tilt_step)
+            dx = box["offset_px"][0]
+            pan_step = max(-5.0, min(5.0, PAN_GAIN * dx / result["frame_size"][0]))
+            self.point(self.pan + pan_step)
             return "ALIGN_STICKER", None
 
-        # Count only fresh frames for this stop, even if tracking began while driving.
+        # Ignore frames acquired before the most recent pan settled.
         self.streak = min(self.streak + 1, result["centered_frames"])
         if self.streak < 5 or not result.get("jpeg"):
             return "ALIGN_STICKER", None
@@ -98,6 +119,5 @@ class StickerCamera:
         ok, encoded = cv2.imencode(".jpg", image)
         if not ok:
             raise RuntimeError("Could not encode sticker photo")
-        self.active = False
-        self.point(*HOME)
+        self.stop()
         return "CHECK_TARGET", encoded.tobytes()
