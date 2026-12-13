@@ -78,7 +78,6 @@ class StickerDetector:
 
 
 def main(topic):
-    detector = StickerDetector()
     tracker = CenterTracker(horizontal_only=True)
     last_stamp = 0
 
@@ -98,10 +97,21 @@ def main(topic):
     qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
     publisher = node.create_publisher(String, topic, qos)
     try:
+        started = time.monotonic()
+        detector = StickerDetector()
+        node.get_logger().info(f"[stickers] ONNX ready in {time.monotonic()-started:.2f}s "
+                               f"confidence={detector.confidence:.2f} topic={topic}")
         deadline = time.monotonic() + 5
         while not publisher.get_subscription_count() and time.monotonic() < deadline and rclpy.ok():
             rclpy.spin_once(node, timeout_sec=0.1)
+        if not publisher.get_subscription_count():
+            node.get_logger().warning(f"[stickers] navigation subscription unavailable on {topic}")
+            return
         relay_target(node, qos, publisher, publisher.get_subscription_count, infer)
+    except Exception as error:
+        if rclpy.ok():
+            node.get_logger().error(f"[stickers] local detector failed: {error}")
+        raise
     finally:
         node.destroy_node()
         if rclpy.ok():
