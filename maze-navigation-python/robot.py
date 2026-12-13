@@ -36,7 +36,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.05
+TURN_SHIFT = 0.055
 YAW_TOLERANCE = math.radians(1)
 HEADING_GAIN = 1.0
 
