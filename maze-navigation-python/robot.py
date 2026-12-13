@@ -36,7 +36,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.02
+TURN_SHIFT = 0.05
 YAW_TOLERANCE = math.radians(1)
 HEADING_GAIN = 1.0
 
@@ -109,9 +109,9 @@ class Robot(Node):
         while self.heading != newHeading:
             quarters = (newHeading - self.heading + 2) % 4 - 2
             sign = 1 if quarters > 0 else -1
-            self.forward(-sign * TURN_SHIFT)
+            self.forward(-TURN_SHIFT)
             self.turn(sign)
-            self.forward(sign * TURN_SHIFT)
+            self.forward(TURN_SHIFT)
 
     def turn(self, sign):
         self.heading = (self.heading + sign) % 4
