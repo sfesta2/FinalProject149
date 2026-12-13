@@ -17,6 +17,7 @@ from tf2_ros import Buffer, TransformListener
 from nav_msgs.msg import Odometry
 
 from main import loadMap
+from sticker_camera import HOME, StickerCamera
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
@@ -41,7 +42,7 @@ HEADING_GAIN = 1.0
 
 
 class Robot(Node):
-    def __init__(self):
+    def __init__(self, use_stickers=False):
         super().__init__("maze_robot")
         self.heading, self.scan, self.image = 0, None, None
         self.velocity = self.create_publisher(Twist, "/cmd_vel", 1)
@@ -55,15 +56,19 @@ class Robot(Node):
         )
         self.create_subscription(Imu, "/imu", lambda msg: setattr(self, "imu", msg), qos)
         self.create_subscription(LaserScan, "/scan", lambda msg: setattr(self, "scan", msg), qos)
-        self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
+        self.stickers = StickerCamera(self) if use_stickers else None
+        if not self.stickers:
+            self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
 
     def resetCamera(self):
         try:
-            subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
-                            "geometry_msgs/msg/Vector3", "{x: 80.0, y: -75.0, z: 0.0}"],
-                           timeout=5)
+            result = subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
+                                     "geometry_msgs/msg/Vector3", f"{{x: {HOME[0]}, y: {HOME[1]}, z: 0.0}}"],
+                                    timeout=15)
         except subprocess.TimeoutExpired:
-            pass
+            return
+        if self.stickers and result.returncode == 0:
+            self.stickers.angles = HOME
 
     def receiveMap(self):
         file = DATA_DIR / "map.json"
@@ -104,6 +109,7 @@ class Robot(Node):
         while self.heading != newHeading:
             quarters = (newHeading - self.heading + 2) % 4 - 2
             sign = 1 if quarters > 0 else -1
+            self.forward(-sign * TURN_SHIFT)
             self.turn(sign)
             self.forward(sign * TURN_SHIFT)
 
@@ -189,8 +195,11 @@ class Robot(Node):
             self.velocity.publish(Twist())
         
 
-    def takePicture(self, position, target):
+    def faceTarget(self, position, target):
         self.face((target[0]-position[0], target[1]-position[1]))
+
+    def takePicture(self, position, target):
+        self.faceTarget(position, target)
         return self.captureImage()
         
 
@@ -290,9 +299,16 @@ class Robot(Node):
 
 
 if __name__ == "__main__":
+    import argparse
     from main import Mission
-    rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
-    robot = Robot()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-stickers", action="store_false", dest="stickers",
+                        help="Take ordinary photos without the desktop detector")
+    parser.add_argument("--stickers", action="store_true", dest="stickers", help=argparse.SUPPRESS)
+    parser.set_defaults(stickers=True)
+    args, ros_args = parser.parse_known_args()
+    rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
+    robot = Robot(args.stickers)
     try:
         mission = Mission(robot)
         while rclpy.ok():
