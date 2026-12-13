@@ -33,6 +33,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
+TURN_SHIFT = 0.035
 
 
 class Robot(Node):
@@ -149,20 +150,25 @@ class Robot(Node):
         return {cell: self.cellState(cell, origin, rays) for cell in cells}
 
     def move(self, position, nextPosition):
-        self.face((nextPosition[0]-position[0],
-                   nextPosition[1]-position[1]))
+        direction = (nextPosition[0]-position[0], nextPosition[1]-position[1])
+        turned = DIRECTIONS[self.heading] != direction
+        self.face(direction)
+        if turned:
+            self.forward(TURN_SHIFT)
+        self.forward(CELL_SIZE)
 
+    def forward(self, length):
         start = self._fresh("odom").pose.pose.position
         distance = 0.0
         message = Twist()
         deadline = time.monotonic() + 30
 
         try:
-            while distance < CELL_SIZE - 0.005:
+            while distance < length - 0.005:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Movement timed out")
 
-                slow = CELL_SIZE - distance < SLOW_DISTANCE
+                slow = length - distance < SLOW_DISTANCE
                 message.linear.x = SLOW_LINEAR_SPEED if slow else LINEAR_SPEED
                 self.velocity.publish(message)
                 current = self._fresh("odom").pose.pose.position
