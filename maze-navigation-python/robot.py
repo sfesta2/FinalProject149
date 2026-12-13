@@ -53,7 +53,7 @@ class Robot(Node):
 
     def resetCamera(self):
         subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
-                        "geometry_msgs/msg/Vector3", "{x: 80.0, y: -65.0, z: 0.0}"],
+                        "geometry_msgs/msg/Vector3", "{x: 80.0, y: -75.0, z: 0.0}"],
                        timeout=15)
 
     def receiveMap(self):
