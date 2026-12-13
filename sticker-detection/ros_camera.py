@@ -48,11 +48,18 @@ def relay_target(node, qos, publisher, requested, infer=None):
     sub = node.create_subscription(Image, "/camera/image_raw", receive, qos)
     bridge = CvBridge()
     stamp = 0
+    log = node.get_logger()
+    log.info("[stickers] subscribed to /camera/image_raw")
+    last_frame = time.monotonic()
     next_snapshot = time.monotonic() + 1
     url = None
     snapshot_stamp = None
     try:
         while rclpy.ok() and requested():
+            if time.monotonic() - last_frame > 3:
+                log.warning(f"[stickers] no usable camera frame for {time.monotonic()-last_frame:.1f}s "
+                            f"snapshot_endpoint={'configured' if url else 'unavailable'}",
+                            throttle_duration_sec=5)
             if infer is None and select.select([sys.stdin.buffer], [], [], 0)[0]:
                 return False  # EOF from desktop; it only replies after a frame.
             rclpy.spin_once(node, timeout_sec=0.1)
@@ -66,6 +73,7 @@ def relay_target(node, qos, publisher, requested, infer=None):
                     ok, encoded = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 80])
                     if ok:
                         stamp, jpeg = frame_stamp, encoded.tobytes()
+                        source = "/camera/image_raw"
                         next_snapshot = time.monotonic() + 1
             if jpeg is None and time.monotonic() >= next_snapshot:
                 if url is None:
@@ -85,9 +93,11 @@ def relay_target(node, qos, publisher, requested, infer=None):
                             device_stamp != snapshot_stamp and request_stamp > stamp and
                             len(data) <= 8_000_000 and data.startswith(b"\xff\xd8") and data.endswith(b"\xff\xd9")):
                         stamp, jpeg = request_stamp, data
+                        source = "camera snapshot"
                     snapshot_stamp = device_stamp
             if jpeg is None or not requested():
                 continue
+            last_frame = time.monotonic()
             if infer is None:
                 sys.stdout.buffer.write(struct.pack("!QI", stamp, len(jpeg)) + jpeg)
                 sys.stdout.buffer.flush()
@@ -99,9 +109,15 @@ def relay_target(node, qos, publisher, requested, infer=None):
                 result = infer(jpeg, stamp)
             if requested():
                 result["stamp_ns"] = stamp
-                if result["found"] and publisher.get_subscription_count():
+                box = result["selected"]
+                result["found"] = box is not None
+                if box is not None:
                     result["jpeg"] = base64.b64encode(jpeg).decode("ascii")
                 publisher.publish(String(data=json.dumps(result)))
+                age_ms = (node.get_clock().now().nanoseconds - stamp) / 1e6
+                log.info(f"[stickers] published source={source} "
+                         f"picked={box['class'] if box else 'none'} age_ms={age_ms:.0f}",
+                         throttle_duration_sec=2)
             time.sleep(0.1)
         return True
     finally:

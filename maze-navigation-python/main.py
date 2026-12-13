@@ -149,12 +149,12 @@ class Mission:
 
             if self.target is not None and getattr(self.robot, "stickers", None):
                 self.robot.faceTarget(self.position, self.target)
-                self.robot.stickers.start()
+                self.robot.stickers.start(self.target)
                 self.state = "SEARCH_STICKER"
 
-        elif self.state in ("SEARCH_STICKER", "ALIGN_STICKER", "PHOTO_PAUSED"):
+        elif self.state in ("SEARCH_STICKER", "PHOTO_PAUSED"):
             self.state, image = self.robot.stickers.step(self.state)
-            if image is not None:
+            if self.state == "CHECK_TARGET":
                 self.recordPicture(image)
 
         elif self.state == "PHOTO":
