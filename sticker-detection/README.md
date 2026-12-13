@@ -32,12 +32,20 @@ After navigation reaches the photo cell and finishes turning toward the target, 
 
 For the optional Mac workflow, start `python service.py yahboom@172.20.10.5` from the desktop detector environment and pass `--external-stickers` to navigation on the VM. Use `--preview` on the Mac for a standalone continuous preview.
 
-At each photo stop, the gimbal first looks straight along the calibrated home direction. An empty frame advances a horizontal sweep in 10-degree steps. It reverses at each limit (35° and 90° with the current home of 80°). A visible sticker interrupts the sweep. The gimbal corrects horizontal offset while keeping the map-start tilt of −75° fixed. After a pan command it allows 0.4 seconds to settle before accepting a frame.
+At a photo stop, the first detection of any of the five sticker classes in a frame captured during that stop marks the target found. The default confidence threshold is 0.40. The camera may see the sticker anywhere in the frame. Navigation records the annotated image, returns the gimbal to its home angle and resumes. A missing or corrupt photo is logged and the target still counts as found.
 
-Any of the five sticker classes can confirm a marked wall. Five fresh detections of the same sticker within 5% of the image width from the vertical centerline confirm the photo, regardless of height. Navigation saves the annotated frame, returns the pan to home, and resumes. After 30 seconds without confirmation, the detector goes idle and the target remains pending. After restoring the detector or moving the sticker into view, retry from the ROS host in the mission's domain:
+Fresh empty frames advance the horizontal sweep in 10° steps between 35° and 90° at a fixed tilt of −75°. The 0.4-second settling delay applies to further sweep commands. After 30 seconds without a detection, the target remains pending and the search pauses. After restoring the detector or moving the sticker into view, retry from the ROS host in the mission's domain:
 
 ```sh
 ros2 service call /maze/retry_photo std_srvs/srv/Trigger '{}'
+```
+
+### Debugging a photo stop
+
+ROS logs tagged `[stickers]` include the target, model startup, camera source, published results, frame age, scan commands, detection confidence and the return to navigation. A timeout records how many results arrived, how many were empty and how many were rejected. With ROS Humble's default logging configuration, read the latest events on the VM with:
+
+```sh
+grep -hF '[stickers]' "${ROS_LOG_DIR:-${ROS_HOME:-$HOME/.ros}/log}"/*.log | sort -k2,2 | tail -60
 ```
 
 ## Training

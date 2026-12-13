@@ -259,6 +259,10 @@ async function loadPictures() {
     const records = JSON.parse(await file.text());
     const pictures = [];
     for (const record of records) {
+      if (!record.image) {
+        pictures.push(record);
+        continue;
+      }
       const handle = await dataFolder.getFileHandle(record.image);
       const image = await handle.getFile();
       pictures.push({ ...record, image: new Blob([await image.arrayBuffer()], { type: "image/jpeg" }) });
@@ -267,10 +271,15 @@ async function loadPictures() {
       const figure = document.createElement("figure");
       const caption = document.createElement("figcaption");
       caption.textContent = "Target " + photo.target + " — (" + photo.position.join(", ") + ")";
+      figure.append(caption);
+      if (!photo.image) {
+        caption.textContent += " (found, photo unavailable)";
+        return figure;
+      }
       const image = document.createElement("img");
       image.src = URL.createObjectURL(photo.image);
       image.alt = "Target " + photo.target;
-      figure.append(caption, image);
+      figure.append(image);
       return figure;
     });
     clearPictures();

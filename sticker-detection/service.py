@@ -44,6 +44,7 @@ def run(connection, show_window):
             raise ValueError("Invalid camera JPEG")
         h, w = frame.shape[:2]
         state = tracker.update(detector.detect(frame), w, h)
+        state["found"] = state["selected"] is not None
         reply = {key: state[key] for key in
                  ("frame_size", "selected", "aligned", "centered_frames", "found")}
         connection.stdin.write(json.dumps(reply).encode() + b"\n")

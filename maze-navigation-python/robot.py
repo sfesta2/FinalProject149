@@ -224,8 +224,10 @@ class Robot(Node):
 
         records = []
         for photo in pictures:
-            name = f"target-{photo['target']}.jpg"
-            (DATA_DIR / name).write_bytes(photo["image"])
+            name = None
+            if photo["image"] is not None:
+                name = f"target-{photo['target']}.jpg"
+                (DATA_DIR / name).write_bytes(photo["image"])
             records.append({
                 "target": photo["target"],
                 "position": photo["position"],
