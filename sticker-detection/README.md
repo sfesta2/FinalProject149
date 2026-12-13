@@ -49,13 +49,15 @@ python train.py --device cpu
 
 Use `--device mps` on Apple Silicon or `--device 0` for CUDA. The first run downloads pretrained YOLO11n weights. New checkpoints go under `runs/`. The supplied `stickers.pt` is already trained.
 
-The images come from one photo of 19 stickers. Five were held out, one per class. The first stage trained for nine epochs on 360 synthetic scenes made from the other 14 stickers by changing their backgrounds, positions, scales and angles. The second stage added 180 crops of the original photo, with the five held-out stickers masked, and continued for 12 epochs. Validation used 70 synthetic scenes in stage one and added 30 photo crops in stage two.
+The first two training stages used one photo of 19 stickers. Five were held out, one per class. The first stage trained for nine epochs on 360 synthetic scenes made from the other 14 stickers by changing their backgrounds, positions, scales and angles. The second stage added 180 crops of the original photo, with the five held-out stickers masked, and continued for 12 epochs. Validation used 70 synthetic scenes in stage one and added 30 photo crops in stage two.
 
 The archive contains the exact images and YOLO labels for both stages and the test split. `data/source-boxes.json` records each sticker's split and its box in the original photo as `[left, top, right, bottom]`.
 
 ## Results
 
-On 120 synthetic test images there were 272 labeled targets and 255 predicted boxes. At a confidence threshold of 0.40, 246 predictions matched the correct class with IoU of at least 0.50. This gives 96.5% precision and 90.4% recall. The sheet photo produced 19 correct detections. Performance on physical maze footage has not been measured.
+The shipped weights add 18 epochs of fine-tuning on 40 labeled robot-camera frames, 66 resized or blurred variants, and 60 examples from the earlier training data. The 40 original frames include seven empty views. The model retains the five class IDs and the 512 × 512 ONNX input.
+
+On 24 held-out frames from the same capture session, the original and updated models matched 8 and 18 of 19 stickers, respectively (confidence 0.40, matching IoU 0.50, ROS relay JPEG quality 80). The updated model missed one tree clipped at the right edge. Both models gave zero detections on the five empty frames. On the earlier 120-image synthetic test, matches changed from 246 to 242 of 272 and false positives from nine to five. New maze layouts and complete navigation runs require separate evaluation.
 
 [Training curves](results/loss.png) · [Stage one log](results/synthetic.csv) · [Stage two log](results/mixed.csv)
 
