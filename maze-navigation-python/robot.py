@@ -25,7 +25,7 @@ DATA_DIR.mkdir(exist_ok=True)
 CELL_SIZE = 0.35  # Metres.
 MIN_HITS = 1
 HIT_MARGIN = 0.05
-SIDE_MARGIN = 0.03
+SIDE_MARGIN = 0.07
 SCANS = 3
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.5
@@ -36,10 +36,17 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.055
+AXLE_OFFSET = 0.056
+ODOM_SCALE = 1.0
+STOP_TOLERANCE = 0.005
+LOOKAHEAD = 0.2
 YAW_TOLERANCE = math.radians(1)
 HEADING_GAIN = 2.0
 MAX_CORRECTION = 0.3
+
+
+def yaw(q):
+    return math.atan2(2 * (q.w*q.z + q.x*q.y), 1 - 2 * (q.y*q.y + q.z*q.z))
 
 
 class Robot(Node):
@@ -93,18 +100,30 @@ class Robot(Node):
 
         file.unlink()
         (DATA_DIR / "run.json").unlink(missing_ok=True)
-        self.heading = heading
-        self.yaw0 = self.readYaw() - heading * math.pi / 2
+        self.reference(tuple(data["start"]), heading)
         self.resetCamera()
         return data
 
-    
+    def reference(self, cell, heading):
+        self.cell, self.heading = cell, heading
+        self.yaw0 = self.readYaw() - heading * math.pi / 2
+        pose = self._fresh("odom").pose.pose
+        angle = heading * math.pi / 2 - yaw(pose.orientation)
+        self.start = (pose.position.x, pose.position.y, math.cos(angle), math.sin(angle),
+                      self.centre(cell, AXLE_OFFSET))
+
+    def centre(self, cell, offset=0.0):
+        f = DIRECTIONS[self.heading]
+        return (cell[0] + 0.5) * CELL_SIZE + offset * f[0], (cell[1] + 0.5) * CELL_SIZE + offset * f[1]
+
+    def axle(self, odom=None):
+        p = (odom or self.odom).pose.pose.position
+        x0, y0, c, s, a = self.start
+        dx, dy = (p.x - x0) * ODOM_SCALE, (p.y - y0) * ODOM_SCALE
+        return a[0] + c*dx - s*dy, a[1] - s*dx - c*dy
+
     def readYaw(self):
-        q = self._fresh("imu").orientation
-        return math.atan2(
-            2 * (q.w*q.z + q.x*q.y),
-            1 - 2 * (q.y*q.y + q.z*q.z)
-        )
+        return yaw(self._fresh("imu").orientation)
 
     def yawError(self):
         error = self.yaw0 + self.heading * math.pi / 2 - self.readYaw()
@@ -114,10 +133,10 @@ class Robot(Node):
         newHeading = DIRECTIONS.index(direction)
         while self.heading != newHeading:
             quarters = (newHeading - self.heading + 2) % 4 - 2
-            sign = 1 if quarters > 0 else -1
-            self.forward(-TURN_SHIFT)
-            self.turn(sign)
-            self.forward(TURN_SHIFT)
+            self.driveTo(self.centre(self.cell))
+            self.turn(1 if quarters > 0 else -1)
+            if self.heading == newHeading:
+                self.driveTo(self.centre(self.cell, AXLE_OFFSET))
 
     def turn(self, sign):
         self.heading = (self.heading + sign) % 4
@@ -172,25 +191,31 @@ class Robot(Node):
         return {cell: int(2 * votes[cell] > SCANS) for cell in cells}
 
     def move(self, position, nextPosition):
+        self.cell = position
         self.face((nextPosition[0]-position[0], nextPosition[1]-position[1]))
-        self.forward(CELL_SIZE)
+        self.driveTo(self.centre(nextPosition, AXLE_OFFSET), steer=True)
+        self.cell = nextPosition
 
-    def forward(self, length):
-        start = self._fresh("odom").pose.pose.position
-        last, seen = self.odom, time.monotonic()
-        distance = 0.0
+    def driveTo(self, target, steer=False):
+        f = DIRECTIONS[self.heading]
+        last, seen = self._fresh("odom"), time.monotonic()
         message = Twist()
         deadline = time.monotonic() + 30
+        x, y = self.axle(last)
+        remaining = (target[0]-x)*f[0] + (target[1]-y)*f[1]
+        direction = math.copysign(1, remaining)
 
         try:
-            while distance < abs(length) - 0.005:
+            while remaining * direction > STOP_TOLERANCE:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Movement timed out")
 
-                slow = abs(length) - distance < SLOW_DISTANCE
-                message.linear.x = math.copysign(SLOW_LINEAR_SPEED if slow else LINEAR_SPEED, length)
-                correction = HEADING_GAIN * self.yawError()
-                message.angular.z = max(-MAX_CORRECTION, min(MAX_CORRECTION, correction))
+                speed = SLOW_LINEAR_SPEED if abs(remaining) < SLOW_DISTANCE else LINEAR_SPEED
+                message.linear.x = direction * speed
+                error = self.yawError()
+                if steer:
+                    error += math.atan2((target[0]-x)*f[1] - (target[1]-y)*f[0], LOOKAHEAD)
+                message.angular.z = max(-MAX_CORRECTION, min(MAX_CORRECTION, HEADING_GAIN * error))
                 self.velocity.publish(message)
                 deadline += self.sensorPause
 
@@ -200,11 +225,8 @@ class Robot(Node):
                 if self.odom is not last:
                     last, seen = self.odom, time.monotonic()
 
-                current = last.pose.pose.position
-                distance = math.hypot(
-                    current.x - start.x,
-                    current.y - start.y
-                )
+                x, y = self.axle(last)
+                remaining = (target[0]-x)*f[0] + (target[1]-y)*f[1] - message.linear.x * (time.monotonic()-seen)
         finally:
             self.velocity.publish(Twist())
         
@@ -224,8 +246,10 @@ class Robot(Node):
 
         records = []
         for photo in pictures:
-            name = f"target-{photo['target']}.jpg"
-            (DATA_DIR / name).write_bytes(photo["image"])
+            name = None
+            if photo["image"] is not None:
+                name = f"target-{photo['target']}.jpg"
+                (DATA_DIR / name).write_bytes(photo["image"])
             records.append({
                 "target": photo["target"],
                 "position": photo["position"],
@@ -286,8 +310,8 @@ class Robot(Node):
         a, b = 1 - 2*(q.y*q.y + q.z*q.z), 2*(q.x*q.y - q.z*q.w)
         c, d = 2*(q.x*q.y + q.z*q.w), 1 - 2*(q.x*q.x + q.z*q.z)
         cosine, sine = math.cos(self.heading*math.pi/2), math.sin(self.heading*math.pi/2)
-        origin = ((position[0]+0.5)*CELL_SIZE + cosine*LIDAR_OFFSET,
-                  (position[1]+0.5)*CELL_SIZE - sine*LIDAR_OFFSET)
+        x, y = self.axle()
+        origin = (x + cosine*(LIDAR_OFFSET-AXLE_OFFSET), y - sine*(LIDAR_OFFSET-AXLE_OFFSET))
         rays = []
         for i, distance in enumerate(scan.ranges):
             angle = scan.angle_min + i*scan.angle_increment
