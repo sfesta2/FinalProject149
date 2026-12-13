@@ -6,7 +6,7 @@ from pathlib import Path
 
 import cv2
 import rclpy
-from geometry_msgs.msg import Twist
+from geometry_msgs.msg import Twist, Vector3
 from cv_bridge import CvBridge
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -27,7 +27,7 @@ MIN_HITS = 1
 HIT_MARGIN = 0.05
 SIDE_MARGIN = 0.03
 SCANS = 3
-LINEAR_SPEED = 0.14
+LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.5
 SLOW_LINEAR_SPEED = 0.03
 SLOW_ANGULAR_SPEED = 0.15
@@ -38,7 +38,8 @@ BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
 TURN_SHIFT = 0.055
 YAW_TOLERANCE = math.radians(1)
-HEADING_GAIN = 1.0
+HEADING_GAIN = 2.0
+MAX_CORRECTION = 0.3
 
 
 class Robot(Node):
@@ -46,6 +47,7 @@ class Robot(Node):
         super().__init__("maze_robot")
         self.heading, self.scan, self.image = 0, None, None
         self.velocity = self.create_publisher(Twist, "/cmd_vel", 1)
+        self.ptz = self.create_publisher(Vector3, "/cmd_ptz_angle", 10)
         self.bridge, self.tf = CvBridge(), Buffer()
         self.listener = TransformListener(self.tf, self)
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -61,14 +63,18 @@ class Robot(Node):
             self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
 
     def resetCamera(self):
+        deadline = time.monotonic() + 2
+        while time.monotonic() < deadline:
+            self.ptz.publish(Vector3(x=HOME[0], y=HOME[1], z=0.0))
+            rclpy.spin_once(self, timeout_sec=0.1)
         try:
-            result = subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
-                                     "geometry_msgs/msg/Vector3", f"{{x: {HOME[0]}, y: {HOME[1]}, z: 0.0}}"],
-                                    timeout=5)
+            subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
+                            "geometry_msgs/msg/Vector3", f"{{x: {HOME[0]}, y: {HOME[1]}, z: 0.0}}"],
+                           timeout=8)
         except subprocess.TimeoutExpired:
-            return
-        if self.stickers and result.returncode == 0:
-            self.stickers.angles = HOME
+            pass
+        if self.stickers:
+            self.stickers.pan = HOME[0]
 
     def receiveMap(self):
         file = DATA_DIR / "map.json"
@@ -171,6 +177,7 @@ class Robot(Node):
 
     def forward(self, length):
         start = self._fresh("odom").pose.pose.position
+        last, seen = self.odom, time.monotonic()
         distance = 0.0
         message = Twist()
         deadline = time.monotonic() + 30
@@ -182,11 +189,18 @@ class Robot(Node):
 
                 slow = abs(length) - distance < SLOW_DISTANCE
                 message.linear.x = math.copysign(SLOW_LINEAR_SPEED if slow else LINEAR_SPEED, length)
-                message.angular.z = HEADING_GAIN * self.yawError()
+                correction = HEADING_GAIN * self.yawError()
+                message.angular.z = max(-MAX_CORRECTION, min(MAX_CORRECTION, correction))
                 self.velocity.publish(message)
-                current = self._fresh("odom").pose.pose.position
                 deadline += self.sensorPause
 
+                if self.odom is last and time.monotonic() - seen > 1:
+                    self._fresh("odom")
+                    deadline += self.sensorPause
+                if self.odom is not last:
+                    last, seen = self.odom, time.monotonic()
+
+                current = last.pose.pose.position
                 distance = math.hypot(
                     current.x - start.x,
                     current.y - start.y
@@ -292,6 +306,8 @@ class Robot(Node):
         return encoded.tobytes()
 
     def stop(self):
+        if self.stickers:
+            self.stickers.stop()
         deadline = time.monotonic() + 1
         while rclpy.ok() and time.monotonic() < deadline:
             self.velocity.publish(Twist())
@@ -317,6 +333,8 @@ if __name__ == "__main__":
             except Exception as error:
                 print(f"Error: {error}", flush=True)
                 robot.velocity.publish(Twist())
+                if robot.stickers:
+                    robot.stickers.stop()
                 if mission.grid:
                     robot.sendRun(mission.run())
                 mission = Mission(robot)
