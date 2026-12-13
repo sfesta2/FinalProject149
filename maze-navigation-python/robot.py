@@ -12,7 +12,7 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
 from rclpy.time import Time
-from sensor_msgs.msg import Image, LaserScan
+from sensor_msgs.msg import Image, Imu, LaserScan
 from tf2_ros import Buffer, TransformListener
 from nav_msgs.msg import Odometry
 
@@ -46,11 +46,12 @@ class Robot(Node):
         self.bridge, self.tf = CvBridge(), Buffer()
         self.listener = TransformListener(self.tf, self)
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-        self.odom = None
+        self.odom, self.imu = None, None
         self.create_subscription(
             Odometry, "/odom",
             lambda msg: setattr(self, "odom", msg), qos
         )
+        self.create_subscription(Imu, "/imu", lambda msg: setattr(self, "imu", msg), qos)
         self.create_subscription(LaserScan, "/scan", lambda msg: setattr(self, "scan", msg), qos)
         self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
 
@@ -82,7 +83,7 @@ class Robot(Node):
 
     
     def readYaw(self):
-        q = self._fresh("odom").pose.pose.orientation
+        q = self._fresh("imu").orientation
         return math.atan2(
             2 * (q.w*q.z + q.x*q.y),
             1 - 2 * (q.y*q.y + q.z*q.z)
@@ -236,7 +237,7 @@ class Robot(Node):
     def _fresh(self, name):
         setattr(self, name, None)
         self.sensorPause = 0.0
-        timeout = 0.5 if name == "odom" else 5
+        timeout = 0.5 if name in ("odom", "imu") else 5
         ready = lambda: getattr(self, name) is not None
 
         try:
