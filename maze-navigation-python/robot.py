@@ -68,7 +68,7 @@ class Robot(Node):
         except subprocess.TimeoutExpired:
             return
         if self.stickers and result.returncode == 0:
-            self.stickers.angles = HOME
+            self.stickers.pan = HOME[0]
 
     def receiveMap(self):
         file = DATA_DIR / "map.json"
@@ -292,6 +292,8 @@ class Robot(Node):
         return encoded.tobytes()
 
     def stop(self):
+        if self.stickers:
+            self.stickers.stop()
         deadline = time.monotonic() + 1
         while rclpy.ok() and time.monotonic() < deadline:
             self.velocity.publish(Twist())
@@ -317,6 +319,8 @@ if __name__ == "__main__":
             except Exception as error:
                 print(f"Error: {error}", flush=True)
                 robot.velocity.publish(Twist())
+                if robot.stickers:
+                    robot.stickers.stop()
                 if mission.grid:
                     robot.sendRun(mission.run())
                 mission = Mission(robot)

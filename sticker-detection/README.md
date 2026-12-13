@@ -21,7 +21,7 @@ On the ROS host, start navigation with the usual command from the repository roo
 python3 maze-navigation-python/robot.py
 ```
 
-The paired Mac opens the YOLO preview when the navigation node appears. When that process exits, the Mac closes the preview and releases the model. The camera can stay idle between runs. To run the original photo-only mode, add `--no-stickers`.
+The paired Mac waits while the robot drives. It opens the YOLO preview when the robot reaches a free cell adjacent to a marked wall and finishes facing that wall. After each photo or timeout, it closes the preview and stops sending camera frames to the Mac. The loaded model can be reused at the next stop. To run the original photo-only mode, add `--no-stickers`.
 
 ### Pair the Mac once
 
@@ -32,16 +32,18 @@ ssh -o BatchMode=yes yahboom@172.20.10.5 true
 python service.py yahboom@172.20.10.5 --install
 ```
 
-If you currently use a password, connect to the robot network and use `ssh-copy-id yahboom@172.20.10.5` with your SSH public key, then repeat the check. The Mac must be logged in and able to reach the VM. The agent retries after network interruptions and uses ROS domain 40 (`--domain` to override). It subscribes to the VM's existing camera topic only while navigation requests detection. Logs are in `~/Library/Logs/maze-stickers.log`. Rerun the install command if you move the checkout or Python environment.
+If you currently use a password, connect to the robot network and use `ssh-copy-id yahboom@172.20.10.5` with your SSH public key, then repeat the check. The Mac must be logged in and able to reach the VM. The agent retries after network interruptions and uses ROS domain 40 (`--domain` to override). During a photo stop the relay subscribes to the VM's existing camera topic. If fresh ROS images stop arriving, it tries the camera driver’s configured Yahboom still-image endpoint during that stop. Logs are in `~/Library/Logs/maze-stickers.log`. Use this revision on both the ROS host and the Mac. Rerun the install command after switching the Mac to this revision to restart the existing watcher, or if you move the checkout or Python environment.
 
-For a manual camera preview, run `python service.py yahboom@172.20.10.5` before navigation. Only one relay streams the camera per domain. To remove the login agent:
+For an interactive SSH session with the same arrival trigger, run `python service.py yahboom@172.20.10.5` before navigation. Add `--preview` for continuous bench testing. Only one relay streams the camera per domain. To remove the login agent:
 
 ```sh
 launchctl bootout "gui/$(id -u)/org.finalproject149.sticker-watch"
 rm ~/Library/LaunchAgents/org.finalproject149.sticker-watch.plist
 ```
 
-At each marked wall the robot stops, faces the wall and uses the pan/tilt camera to center a visible sticker. Maps specify wall cells, so any of the five sticker classes can confirm a target. After five fresh centered detections it keeps that frame with its box and center, and resumes the route. If 15 seconds pass without confirmation, it pauses with the target still pending. After restoring the detector or moving the sticker into view, retry from the ROS host in the mission's domain:
+At each photo stop, the gimbal first looks straight along the calibrated home direction. An empty frame advances a horizontal sweep in 10-degree steps. It reverses at each limit (35° and 90° with the current home of 80°). A visible sticker interrupts the sweep. The gimbal corrects horizontal offset while keeping the map-start tilt of −75° fixed. After a pan command it allows 0.4 seconds to settle before accepting a frame.
+
+Any of the five sticker classes can confirm a marked wall. Five fresh detections of the same sticker within 5% of the image width from the vertical centerline confirm the photo, regardless of height. Navigation saves the annotated frame, returns the pan to home, and resumes. After 30 seconds without confirmation, the detector goes idle and the target remains pending. After restoring the detector or moving the sticker into view, retry from the ROS host in the mission's domain:
 
 ```sh
 ros2 service call /maze/retry_photo std_srvs/srv/Trigger '{}'
