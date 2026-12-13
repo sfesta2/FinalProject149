@@ -1,6 +1,7 @@
 import json
 import math
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -23,7 +24,6 @@ DATA_DIR.mkdir(exist_ok=True)
 
 CELL_SIZE = 0.35  # Metres.
 MIN_HITS = 3
-HIT_MARGIN = 0.05
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.6
 SLOW_LINEAR_SPEED = 0.03
@@ -34,12 +34,25 @@ DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
 TURN_SHIFT = 0.035
+SCAN_VOTES = 3  # LiDAR scans compared for every wall check.
+LANE = 0.10  # Metres. Half the width of the strip the robot drives along into a square.
+NEAR, FAR = CELL_SIZE/2 - 0.05, CELL_SIZE + 0.05  # Where along that strip a wall would stand.
+STEER_YAW, STEER_SIDE, STEER_LIMIT = 1.5, 3.0, 0.4  # Steering while driving one square.
+STICKER_DIR = Path(__file__).resolve().parent.parent / "sticker-detection"
+
+
+def wrap(angle):
+    # The same angle between -pi and +pi.
+    return math.atan2(math.sin(angle), math.cos(angle))
 
 
 class Robot(Node):
     def __init__(self):
         super().__init__("maze_robot")
         self.heading, self.scan, self.image = 0, None, None
+        self.expected, self.north = (0.0, 0.0), 0.0
+        self.sensorPause = 0.0
+        self.detector = False  # Loaded when the first photo is taken.
         self.velocity = self.create_publisher(Twist, "/cmd_vel", 1)
         self.bridge, self.tf = CvBridge(), Buffer()
         self.listener = TransformListener(self.tf, self)
@@ -53,9 +66,13 @@ class Robot(Node):
         self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
 
     def resetCamera(self):
-        subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
-                        "geometry_msgs/msg/Vector3", "{x: 80.0, y: -75.0, z: 0.0}"],
-                       timeout=15)
+        # Aim the camera. If this fails the mission still runs: only the photos suffer.
+        try:
+            subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
+                            "geometry_msgs/msg/Vector3", "{x: 80.0, y: -75.0, z: 0.0}"],
+                           timeout=15, check=True)
+        except (subprocess.SubprocessError, OSError) as error:
+            print(f"Camera not reset, photos may be off-centre: {error}", flush=True)
 
     def receiveMap(self):
         file = DATA_DIR / "map.json"
@@ -67,87 +84,105 @@ class Robot(Node):
         try:
             loadMap(data)
             heading = data["heading"]
+            if heading not in (0, 1, 2, 3):
+                raise ValueError("heading must be 0, 1, 2 or 3")
         except (ValueError, KeyError, TypeError) as error:
             print(f"Invalid map: {error}", flush=True)
             file.unlink()
+            self.sendRun({"error": f"Invalid map: {error}"})
             return None
 
-        file.unlink()
         (DATA_DIR / "run.json").unlink(missing_ok=True)
         self.heading = heading
+
+        # Remember where the robot starts in odometry. Every later turn aims at a fixed
+        # direction and every move at the point where the robot should be by then, so
+        # their small errors do not add up over a run.
+        x, y, yaw = self.readPose()
+        self.expected = (x, y)
+        self.north = yaw - heading*math.pi/2  # Odometry yaw of heading 0, "right" on the map.
+
         self.resetCamera()
+        # The map is only removed once the mission can really start.
+        file.unlink()
         return data
 
-    
-    def readYaw(self):
-        q = self._fresh("odom").pose.pose.orientation
-        return math.atan2(
+    def readPose(self):
+        pose = self._fresh("odom").pose.pose
+        q = pose.orientation
+        yaw = math.atan2(
             2 * (q.w*q.z + q.x*q.y),
             1 - 2 * (q.y*q.y + q.z*q.z)
         )
+        return pose.position.x, pose.position.y, yaw
 
     def face(self, direction):
         newHeading = DIRECTIONS.index(direction)
-        quarters = (newHeading - self.heading + 2) % 4 - 2
-        if quarters == 0:
-            return
-
-        sign = 1 if quarters > 0 else -1
-        target = abs(quarters) * math.pi / 2
-        previous = self.readYaw()
-        rotated = 0.0
+        # Turn to the direction itself rather than by a quarter turn from wherever the
+        # robot happens to point, so one turn's error is corrected by the next.
+        goal = self.north + newHeading*math.pi/2
+        startX, startY, yaw = self.readPose()
+        error = wrap(goal - yaw)
+        side = 1 if error > 0 else -1
 
         message = Twist()
         deadline = time.monotonic() + 30
 
         try:
-            while sign * rotated < target - math.radians(2):
+            while abs(error) >= math.radians(2):
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Rotation timed out")
 
-                slow = target - sign * rotated < SLOW_ANGLE
-                message.angular.z = sign * (SLOW_ANGULAR_SPEED if slow else ANGULAR_SPEED)
+                # On a half turn keep going the way it started.
+                if abs(error) < math.radians(120):
+                    side = 1 if error > 0 else -1
+                slow = abs(error) < SLOW_ANGLE
+                message.angular.z = side * (SLOW_ANGULAR_SPEED if slow else ANGULAR_SPEED)
                 self.velocity.publish(message)
-                current = self.readYaw()
+                error = wrap(goal - self.readPose()[2])
                 deadline += self.sensorPause
-
-                # Accumulate yaw changes correctly across -pi/+pi.
-                rotated += math.atan2(
-                    math.sin(current - previous),
-                    math.cos(current - previous)
-                )
-                previous = current
         finally:
             self.velocity.publish(Twist())
 
+        # The point odometry follows may swing while the robot turns on the spot.
+        # That is where the robot should be now, not a driving error to undo.
+        x, y, _ = self.readPose()
+        self.expected = (self.expected[0] + x - startX, self.expected[1] + y - startY)
         self.heading = newHeading
-        
 
-    def cellState(self, cell, origin, rays):
-        x0 = cell[0] * CELL_SIZE
-        y0 = cell[1] * CELL_SIZE
-        inside = lambda x, y: x0 <= x < x0 + CELL_SIZE and y0 <= y < y0 + CELL_SIZE
+    def cellState(self, cell, position, origin, rays):
+        # A neighbouring square is blocked when the LiDAR sees something in the strip the
+        # robot would drive along to enter it. Looking at that strip, not at the whole
+        # square, keeps the answer right when the robot is a few centimetres off-centre
+        # or a few degrees off-square.
+        dx, dy = cell[0] - position[0], cell[1] - position[1]
+        cx = (position[0] + 0.5) * CELL_SIZE
+        cy = (position[1] + 0.5) * CELL_SIZE
 
-        #dx and #dy are sin and cos of the ray so that given the 
-        #distance we can calculate the coordinates of the interesct point detected by the lidar
-        #and decide if it is inside or outside the square
         hits = 0
-        for dx, dy, distance in rays:
+        for rx, ry, distance in rays:
             if distance is None:
                 continue
 
-            #x and y coord in the map of the point found by the lidar
-            x = origin[0] + dx * distance
-            y = origin[1] + dy * distance
+            # The point found by the LiDAR, measured from the centre of the robot's square.
+            x = origin[0] + rx * distance - cx
+            y = origin[1] + ry * distance - cy
+            along = x*dx + y*dy
+            across = x*dy - y*dx
 
-            if inside(x, y) and inside(x + dx*HIT_MARGIN, y + dy*HIT_MARGIN):
+            if NEAR <= along <= FAR and abs(across) <= LANE:
                 hits += 1
 
         return int(hits >= MIN_HITS)
 
     def readLidar(self, position, cells):
-        origin, rays = self.readScan(position)
-        return {cell: self.cellState(cell, origin, rays) for cell in cells}
+        # Several scans vote, so one noisy scan cannot change the map.
+        votes = {cell: 0 for cell in cells}
+        for _ in range(SCAN_VOTES):
+            origin, rays = self.readScan(position)
+            for cell in cells:
+                votes[cell] += self.cellState(cell, position, origin, rays)
+        return {cell: int(2 * count > SCAN_VOTES) for cell, count in votes.items()}
 
     def move(self, position, nextPosition):
         direction = (nextPosition[0]-position[0], nextPosition[1]-position[1])
@@ -158,34 +193,67 @@ class Robot(Node):
         self.forward(CELL_SIZE)
 
     def forward(self, length):
-        start = self._fresh("odom").pose.pose.position
-        distance = 0.0
+        # Aim at the point this far ahead of where the robot should be by now, not of
+        # where it happens to be, and steer back onto the line through it. Stopping a
+        # little early or drifting sideways is then made up on the next move.
+        goalYaw = self.north + self.heading*math.pi/2
+        aheadX, aheadY = math.cos(goalYaw), math.sin(goalYaw)
+        goalX = self.expected[0] + length*aheadX
+        goalY = self.expected[1] + length*aheadY
+        self.expected = (goalX, goalY)
+
         message = Twist()
         deadline = time.monotonic() + 30
 
         try:
-            while distance < length - 0.005:
+            while True:
+                x, y, yaw = self.readPose()
+                deadline += self.sensorPause
+                remaining = (goalX - x)*aheadX + (goalY - y)*aheadY
+                left = (goalY - y)*aheadX - (goalX - x)*aheadY
+
+                if remaining < 0.005:
+                    break
+                if remaining > length + CELL_SIZE or abs(left) > CELL_SIZE:
+                    raise RuntimeError("Lost track of the robot's position")
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Movement timed out")
 
-                slow = length - distance < SLOW_DISTANCE
+                slow = remaining < SLOW_DISTANCE
                 message.linear.x = SLOW_LINEAR_SPEED if slow else LINEAR_SPEED
+                steer = STEER_YAW*wrap(goalYaw - yaw) + STEER_SIDE*left
+                message.angular.z = max(-STEER_LIMIT, min(STEER_LIMIT, steer))
                 self.velocity.publish(message)
-                current = self._fresh("odom").pose.pose.position
-                deadline += self.sensorPause
-
-                distance = math.hypot(
-                    current.x - start.x,
-                    current.y - start.y
-                )
         finally:
             self.velocity.publish(Twist())
-        
 
     def takePicture(self, position, target):
         self.face((target[0]-position[0], target[1]-position[1]))
-        return self.captureImage()
-        
+        frame = self.captureImage()
+        success, encoded = cv2.imencode(".jpg", frame)
+        if not success:
+            raise RuntimeError("Could not encode JPEG")
+        return encoded.tobytes(), self.findStickers(frame)
+
+    def findStickers(self, frame):
+        # The names of the stickers in the photo, or None when the detector cannot be
+        # used (it needs the packages in sticker-detection/requirements.txt).
+        if self.detector is False:
+            try:
+                sys.path.insert(0, str(STICKER_DIR))
+                from detect import StickerDetector
+                self.detector = StickerDetector()
+            except Exception as error:
+                print(f"Sticker check is off: {error}", flush=True)
+                self.detector = None
+
+        if self.detector is None:
+            return None
+        try:
+            return [found["class"] for found in self.detector.detect(frame)]
+        except Exception as error:
+            print(f"Sticker check failed: {error}", flush=True)
+            return None
 
     def sendPictures(self, pictures):
         (DATA_DIR / "results.json").unlink(missing_ok=True)
@@ -199,7 +267,8 @@ class Robot(Node):
             records.append({
                 "target": photo["target"],
                 "position": photo["position"],
-                "image": name
+                "image": name,
+                "sticker": photo.get("sticker")
             })
 
         (DATA_DIR / "results.json").write_text(
@@ -269,11 +338,7 @@ class Robot(Node):
     def captureImage(self):
         deadline = time.monotonic() + 0.5
         self._until(lambda: time.monotonic() >= deadline)
-        image = self.bridge.imgmsg_to_cv2(self._fresh("image"), desired_encoding="bgr8")
-        success, encoded = cv2.imencode(".jpg", image)
-        if not success:
-            raise RuntimeError("Could not encode JPEG")
-        return encoded.tobytes()
+        return self.bridge.imgmsg_to_cv2(self._fresh("image"), desired_encoding="bgr8")
 
     def stop(self):
         deadline = time.monotonic() + 1
@@ -294,8 +359,11 @@ if __name__ == "__main__":
             except Exception as error:
                 print(f"Error: {error}", flush=True)
                 robot.velocity.publish(Twist())
-                if mission.grid:
-                    robot.sendRun(mission.run())
+                # Tell the interface why the run stopped and hand over what was collected.
+                try:
+                    mission.fail(error)
+                except Exception as second:
+                    print(f"Could not report the error: {second}", flush=True)
                 mission = Mission(robot)
             rclpy.spin_once(robot, timeout_sec=0.05)
     except KeyboardInterrupt:

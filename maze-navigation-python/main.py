@@ -1,4 +1,5 @@
-# The mission state machine. The robot supplies the five I/O methods below.
+# The mission state machine. The robot supplies the six I/O methods it calls:
+# receiveMap, readLidar, move, takePicture, sendPictures and sendRun.
 from search import MazeSearchProblem, aStarSearch, manhattanTourHeuristic
 
 
@@ -49,26 +50,81 @@ class Mission:
         self.targets, self.remaining = (), ()
         self.picturePositions = {}
         self.target = None
+        self.seen = set()     # Squares the LiDAR has looked at.
+        self.rejected = {}    # Target -> sides photographed without finding a sticker.
+        self.spare = {}       # Target -> the photo taken from such a side.
+        self.unreached = ()   # Targets given up because no route reaches them.
 
     def neighbours(self, cell):
         x, y = cell
         return [(nx, ny) for nx, ny in [(x-1, y), (x+1, y), (x, y-1), (x, y+1)]
                 if 0 <= ny < len(self.grid) and 0 <= nx < len(self.grid[0])]
 
-    def updatePicturePositions(self):
-        self.picturePositions = {
-            target: {(x, y) for x, y in self.neighbours(target) if self.grid[y][x] == 0}
+    def viewpoints(self, grid):
+        # The free squares next to each target from which it can still be photographed.
+        return {
+            target: {(x, y) for x, y in self.neighbours(target)
+                     if grid[y][x] == 0 and (x, y) not in self.rejected.get(target, ())}
             for target in self.targets
         }
 
-    def run(self):
-        return {
+    def updatePicturePositions(self):
+        self.picturePositions = self.viewpoints(self.grid)
+
+    def route(self, grid, remaining=None):
+        # The shortest tour of these targets on this grid, or None when there is none.
+        remaining = self.remaining if remaining is None else remaining
+        viewpoints = self.viewpoints(grid)
+        if any(not viewpoints[target] for target in remaining):
+            return None
+
+        problem = MazeSearchProblem(
+            grid, self.position, self.start,
+            remaining, viewpoints
+        )
+        path = aStarSearch(problem, manhattanTourHeuristic)
+
+        if not path and (problem.getStartState()[1] or self.position != self.start):
+            return None
+        return path
+
+    def hopefulGrid(self):
+        # Drawn walls the LiDAR has not looked at yet may be wrong: treat them as open,
+        # so the robot drives up to them and looks before it gives up.
+        return [[0 if cell == 1 and (x, y) not in self.seen and (x, y) not in self.targets else cell
+                 for x, cell in enumerate(row)]
+                for y, row in enumerate(self.grid)]
+
+    def keepPicture(self, target, image, sticker):
+        self.pictures.append({
+            "target": self.targets.index(target) + 1,
+            "position": target,
+            "image": image,
+            "sticker": sticker
+        })
+        self.remaining = tuple(t for t in self.remaining if t != target)
+
+    def run(self, error=None):
+        run = {
             "map": [[new if new == old else new + 2 for new, old in zip(row, oldRow)]
                     for row, oldRow in zip(self.grid, self.original)],
             "path": [list(cell) for cell in self.visited],
             "start": list(self.start),
             "targets": [list(target) for target in self.targets]
         }
+        if error:
+            run["error"] = error
+        return run
+
+    def fail(self, error):
+        # The run stopped early: hand over what was collected so far and say why.
+        if self.state == "WAIT_FOR_MAP" or not self.grid:
+            self.robot.sendRun({"error": str(error)})
+            return
+        self.robot.sendPictures(self.pictures)
+        self.robot.sendRun(self.run(
+            f"{error}. The robot stopped at ({self.position[0]}, {self.position[1]})"
+        ))
 
     def step(self):
         if self.state == "WAIT_FOR_MAP":
@@ -83,29 +139,43 @@ class Mission:
             self.remaining = self.targets
             self.path, self.pictures = [], []
             self.target = None
+            self.seen, self.rejected, self.spare, self.unreached = set(), {}, {}, ()
             self.updatePicturePositions()
             self.state = "CHECK_TARGET"
 
         elif self.state == "PLAN":
-            if any(not self.picturePositions[t] for t in self.remaining):
-                raise RuntimeError("A target has no free adjacent picture position")
+            # PLAN always follows a SCAN from the same square, so the first move is checked.
+            path = self.route(self.grid)
+            if path is None:
+                path = self.route(self.hopefulGrid())
 
-            problem = MazeSearchProblem(
-                self.grid, self.position, self.start,
-                self.remaining, self.picturePositions
-            )
-            self.path = aStarSearch(problem, manhattanTourHeuristic)
+            if path is None and self.remaining:
+                # No tour of everything, so some target cannot be reached on its own.
+                # Drop only those and carry on with the rest.
+                hopeful = self.hopefulGrid()
+                blocked = [t for t in self.remaining if self.route(hopeful, (t,)) is None]
+                for target in blocked:
+                    if target in self.spare:
+                        # Its other sides cannot be reached: settle for the photo already taken.
+                        self.keepPicture(target, self.spare.pop(target), None)
+                    else:
+                        # It cannot be reached at all: come home without it and say so.
+                        self.unreached += (target,)
+                        self.remaining = tuple(t for t in self.remaining if t != target)
+                return
 
-            if not self.path and (self.remaining or self.position != self.start):
-                raise RuntimeError("No route photographs all targets and returns home")
+            if path is None:
+                raise RuntimeError("No route back to the start")
 
-            self.state = "SCAN" if self.path else "CHECK_DONE"
+            self.path = path
+            self.state = "MOVE" if self.path else "CHECK_DONE"
 
         elif self.state == "SCAN":
             cells = [cell for cell in self.neighbours(self.position) if cell not in self.targets and cell != self.start]
             replan = False
 
             for (x, y), state in self.robot.readLidar(self.position, cells).items():
+                self.seen.add((x, y))
                 if state == self.grid[y][x]:
                     continue
                 self.grid[y][x] = state
@@ -113,8 +183,12 @@ class Mission:
                 if (state == 1 and onPath) or (state == 0 and not onPath):
                     replan = True
 
+            # A route planned through a drawn wall in the hope it was open, and it is not.
+            if any(self.grid[y][x] == 1 and (x, y) in self.seen for x, y in self.path):
+                replan = True
+
             self.updatePicturePositions()
-            self.state = "PLAN" if replan else "MOVE"
+            self.state = "PLAN" if replan or not self.path else "MOVE"
 
         elif self.state == "MOVE":
             nextPosition = self.path[0]
@@ -132,32 +206,46 @@ class Mission:
             self.state = "PHOTO" if self.target is not None else "CHECK_DONE"
 
         elif self.state == "PHOTO":
-            image = self.robot.takePicture(self.position, self.target)
+            # stickers: the names of the stickers found in the photo,
+            # or None when the robot has no way to check.
+            image, stickers = self.robot.takePicture(self.position, self.target)
 
-            self.pictures.append({
-                "target": self.targets.index(self.target) + 1,
-                "position": self.target,
-                "image": image
-            })
+            otherSides = [
+                (x, y) for x, y in self.neighbours(self.target)
+                if (x, y) != self.position and (x, y) not in self.targets
+                and (x, y) not in self.rejected.get(self.target, ())
+                and not (self.grid[y][x] == 1 and (x, y) in self.seen)
+            ]
 
-            self.remaining = tuple(
-                target for target in self.remaining if target != self.target
-            )
+            if stickers is not None and not stickers and otherSides:
+                # No sticker on this side: keep the photo as a spare and try another side.
+                self.rejected.setdefault(self.target, set()).add(self.position)
+                self.spare[self.target] = image
+                self.updatePicturePositions()
+                self.path = []
+            else:
+                self.keepPicture(self.target, image, stickers[0] if stickers else None)
+
             self.state = "CHECK_TARGET"
 
         elif self.state == "CHECK_DONE":
             if not self.remaining and self.position == self.start:
                 self.state = "SEND"
             else:
-                self.state = "SCAN" if self.path else "PLAN"
+                # Always look before planning or moving.
+                self.state = "SCAN"
 
         elif self.state == "SEND":
+            error = None
+            if self.unreached:
+                numbers = ", ".join(str(self.targets.index(t) + 1) for t in self.unreached)
+                error = f"No route reaches target {numbers}. The robot came home without it"
             self.robot.sendPictures(self.pictures)
-            self.robot.sendRun(self.run())
+            self.robot.sendRun(self.run(error))
             self.state = "WAIT_FOR_MAP"
 
 
 if __name__ == "__main__":
     import sys
     from simulator import run
-    run(sys.argv[1] if len(sys.argv) > 1 else None)
+    run(*sys.argv[1:3])
