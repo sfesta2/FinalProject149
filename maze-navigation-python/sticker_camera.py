@@ -1,5 +1,8 @@
 import base64
 import json
+from pathlib import Path
+import subprocess
+import sys
 import time
 
 import cv2
@@ -10,6 +13,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
 
+DETECTOR_DIR = Path(__file__).resolve().parents[1] / "sticker-detection"
 HOME = (80.0, -75.0)
 PAN_MIN = max(-90.0, HOME[0] - 45.0)
 PAN_MAX = min(90.0, HOME[0] + 45.0)
@@ -19,8 +23,10 @@ SETTLE_NS = 400_000_000
 
 
 class StickerCamera:
-    def __init__(self, node):
+    def __init__(self, node, local=True):
         self.node = node
+        self.local = local
+        self.worker = None
         self.ptz = node.create_publisher(Vector3, "/cmd_ptz_angle", 1)
         self.subscription = None
         node.create_service(Trigger, "/maze/retry_photo", self.retry)
@@ -40,10 +46,29 @@ class StickerCamera:
         self.point(HOME[0])
         self.after = self.node.get_clock().now().nanoseconds + SETTLE_NS
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
-        self.subscription = self.node.create_subscription(String, "/maze/stickers", self.receive, qos)
+        topic = "~/local_stickers" if self.local else "/maze/stickers"
+        self.subscription = self.node.create_subscription(String, topic, self.receive, qos)
+        if self.local:
+            python = DETECTOR_DIR / ".venv-vm/bin/python"
+            try:
+                self.worker = subprocess.Popen(
+                    [str(python) if python.is_file() else sys.executable,
+                     str(DETECTOR_DIR / "local_yolo.py"), self.subscription.topic_name],
+                    start_new_session=True)
+            except OSError as error:
+                self.pause(f"Could not start local YOLO: {error}")
 
     def stop(self):
         self.paused = False
+        if self.worker is not None:
+            if self.worker.poll() is None:
+                self.worker.terminate()
+                try:
+                    self.worker.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    self.worker.kill()
+                    self.worker.wait()
+            self.worker = None
         if self.subscription is not None:
             self.node.destroy_subscription(self.subscription)
             self.subscription = None
@@ -71,14 +96,19 @@ class StickerCamera:
             self.direction = 1
         self.point(self.pan + self.direction * SCAN_STEP)
 
+    def pause(self, reason):
+        self.stop()
+        self.paused = True
+        self.node.get_logger().warning(f"{reason}. Run /maze/retry_photo to retry.")
+        return "PHOTO_PAUSED", None
+
     def step(self, state):
         if self.paused:
             return "PHOTO_PAUSED", None
+        if self.worker is not None and self.worker.poll() is not None:
+            return self.pause("Local YOLO exited. Check the detector error and VM setup")
         if time.monotonic() >= self.deadline:
-            self.stop()
-            self.paused = True
-            self.node.get_logger().warning("Sticker unconfirmed. Run /maze/retry_photo to retry.")
-            return "PHOTO_PAUSED", None
+            return self.pause("Sticker unconfirmed")
 
         result, self.latest = self.latest, None
         if result is None:

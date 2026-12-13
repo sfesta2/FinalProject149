@@ -4,7 +4,6 @@ import math
 from pathlib import Path
 
 import cv2
-from ultralytics import YOLO
 
 
 WEIGHTS = Path(__file__).with_name("stickers.pt")
@@ -14,6 +13,7 @@ IMAGE_TYPES = {".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"}
 
 class StickerDetector:
     def __init__(self, model=WEIGHTS, confidence=0.40, iou=0.45):
+        from ultralytics import YOLO
         self.model = YOLO(str(model))
         self.confidence = confidence
         self.iou = iou

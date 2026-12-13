@@ -43,7 +43,7 @@ MAX_CORRECTION = 0.3
 
 
 class Robot(Node):
-    def __init__(self, use_stickers=False):
+    def __init__(self, use_stickers=False, local_stickers=True):
         super().__init__("maze_robot")
         self.heading, self.scan, self.image = 0, None, None
         self.velocity = self.create_publisher(Twist, "/cmd_vel", 1)
@@ -58,7 +58,7 @@ class Robot(Node):
         )
         self.create_subscription(Imu, "/imu", lambda msg: setattr(self, "imu", msg), qos)
         self.create_subscription(LaserScan, "/scan", lambda msg: setattr(self, "scan", msg), qos)
-        self.stickers = StickerCamera(self) if use_stickers else None
+        self.stickers = StickerCamera(self, local_stickers) if use_stickers else None
         if not self.stickers:
             self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
 
@@ -318,13 +318,15 @@ if __name__ == "__main__":
     import argparse
     from main import Mission
     parser = argparse.ArgumentParser()
-    parser.add_argument("--no-stickers", action="store_false", dest="stickers",
-                        help="Take ordinary photos without the desktop detector")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--external-stickers", action="store_true", help="Use a paired desktop detector")
+    mode.add_argument("--no-stickers", action="store_false", dest="stickers",
+                        help="Take ordinary photos without sticker detection")
     parser.add_argument("--stickers", action="store_true", dest="stickers", help=argparse.SUPPRESS)
     parser.set_defaults(stickers=True)
     args, ros_args = parser.parse_known_args()
     rclpy.init(args=ros_args, signal_handler_options=SignalHandlerOptions.NO)
-    robot = Robot(args.stickers)
+    robot = Robot(args.stickers, local_stickers=not args.external_stickers)
     try:
         mission = Mission(robot)
         while rclpy.ok():
