@@ -33,7 +33,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.035
+TURN_SHIFT = 0.04
 SCAN_VOTES = 3  # LiDAR scans compared for every wall check.
 LANE = 0.10  # Metres. Half the width of the strip the robot drives along into a square.
 NEAR, FAR = CELL_SIZE/2 - 0.05, CELL_SIZE + 0.05  # Where along that strip a wall would stand.
@@ -118,12 +118,18 @@ class Robot(Node):
 
     def face(self, direction):
         newHeading = DIRECTIONS.index(direction)
-        # Turn to the direction itself rather than by a quarter turn from wherever the
-        # robot happens to point, so one turn's error is corrected by the next.
+        while self.heading != newHeading:
+            quarters = (newHeading - self.heading + 2) % 4 - 2
+            self.turn(1 if quarters > 0 else -1)
+            self.forward(TURN_SHIFT)
+
+    def turn(self, sign):
+        # Turn to the next direction itself rather than by a quarter turn from wherever
+        # the robot happens to point, so one turn's error is corrected by the next.
+        newHeading = (self.heading + sign) % 4
         goal = self.north + newHeading*math.pi/2
         startX, startY, yaw = self.readPose()
         error = wrap(goal - yaw)
-        side = 1 if error > 0 else -1
 
         message = Twist()
         deadline = time.monotonic() + 30
@@ -133,11 +139,9 @@ class Robot(Node):
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Rotation timed out")
 
-                # On a half turn keep going the way it started.
-                if abs(error) < math.radians(120):
-                    side = 1 if error > 0 else -1
                 slow = abs(error) < SLOW_ANGLE
-                message.angular.z = side * (SLOW_ANGULAR_SPEED if slow else ANGULAR_SPEED)
+                speed = SLOW_ANGULAR_SPEED if slow else ANGULAR_SPEED
+                message.angular.z = speed if error > 0 else -speed
                 self.velocity.publish(message)
                 error = wrap(goal - self.readPose()[2])
                 deadline += self.sensorPause
@@ -185,11 +189,7 @@ class Robot(Node):
         return {cell: int(2 * count > SCAN_VOTES) for cell, count in votes.items()}
 
     def move(self, position, nextPosition):
-        direction = (nextPosition[0]-position[0], nextPosition[1]-position[1])
-        turned = DIRECTIONS[self.heading] != direction
-        self.face(direction)
-        if turned:
-            self.forward(TURN_SHIFT)
+        self.face((nextPosition[0]-position[0], nextPosition[1]-position[1]))
         self.forward(CELL_SIZE)
 
     def forward(self, length):
