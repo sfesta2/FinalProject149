@@ -23,6 +23,7 @@ DATA_DIR.mkdir(exist_ok=True)
 
 CELL_SIZE = 0.35  # Metres.
 MIN_HITS = 3
+HIT_MARGIN = 0.05
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.6
 SLOW_LINEAR_SPEED = 0.03
@@ -124,6 +125,7 @@ class Robot(Node):
     def cellState(self, cell, origin, rays):
         x0 = cell[0] * CELL_SIZE
         y0 = cell[1] * CELL_SIZE
+        inside = lambda x, y: x0 <= x < x0 + CELL_SIZE and y0 <= y < y0 + CELL_SIZE
 
         #dx and #dy are sin and cos of the ray so that given the 
         #distance we can calculate the coordinates of the interesct point detected by the lidar
@@ -137,7 +139,7 @@ class Robot(Node):
             x = origin[0] + dx * distance
             y = origin[1] + dy * distance
 
-            if x0 <= x < x0 + CELL_SIZE and y0 <= y < y0 + CELL_SIZE:
+            if inside(x, y) and inside(x + dx*HIT_MARGIN, y + dy*HIT_MARGIN):
                 hits += 1
 
         return int(hits >= MIN_HITS)
