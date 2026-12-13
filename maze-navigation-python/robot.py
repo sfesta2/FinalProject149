@@ -24,6 +24,8 @@ DATA_DIR.mkdir(exist_ok=True)
 CELL_SIZE = 0.35  # Metres.
 MIN_HITS = 3
 HIT_MARGIN = 0.05
+SIDE_MARGIN = 0.03
+SCANS = 3
 LINEAR_SPEED = 0.12
 ANGULAR_SPEED = 0.6
 SLOW_LINEAR_SPEED = 0.03
@@ -33,7 +35,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.04
+TURN_SHIFT = 0.03
 
 
 class Robot(Node):
@@ -127,7 +129,9 @@ class Robot(Node):
     def cellState(self, cell, origin, rays):
         x0 = cell[0] * CELL_SIZE
         y0 = cell[1] * CELL_SIZE
-        inside = lambda x, y: x0 <= x < x0 + CELL_SIZE and y0 <= y < y0 + CELL_SIZE
+        ahead = abs(x0 + CELL_SIZE/2 - origin[0]) > abs(y0 + CELL_SIZE/2 - origin[1])
+        mx, my = (0, SIDE_MARGIN) if ahead else (SIDE_MARGIN, 0)
+        inside = lambda x, y: x0 + mx <= x < x0 + CELL_SIZE - mx and y0 + my <= y < y0 + CELL_SIZE - my
 
         #dx and #dy are sin and cos of the ray so that given the 
         #distance we can calculate the coordinates of the interesct point detected by the lidar
@@ -147,8 +151,14 @@ class Robot(Node):
         return int(hits >= MIN_HITS)
 
     def readLidar(self, position, cells):
-        origin, rays = self.readScan(position)
-        return {cell: self.cellState(cell, origin, rays) for cell in cells}
+        deadline = time.monotonic() + 0.5
+        self._until(lambda: time.monotonic() >= deadline)
+        votes = {cell: 0 for cell in cells}
+        for _ in range(SCANS):
+            origin, rays = self.readScan(position)
+            for cell in cells:
+                votes[cell] += self.cellState(cell, origin, rays)
+        return {cell: int(2 * votes[cell] > SCANS) for cell in cells}
 
     def move(self, position, nextPosition):
         self.face((nextPosition[0]-position[0], nextPosition[1]-position[1]))

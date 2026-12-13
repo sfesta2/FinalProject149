@@ -104,9 +104,12 @@ class Mission:
         elif self.state == "SCAN":
             cells = [cell for cell in self.neighbours(self.position) if cell not in self.targets and cell != self.start]
             replan = False
+            readings = self.robot.readLidar(self.position, cells)
+            changed = [(x, y) for (x, y), state in readings.items() if state != self.grid[y][x]]
+            confirmed = self.robot.readLidar(self.position, changed) if changed else {}
 
-            for (x, y), state in self.robot.readLidar(self.position, cells).items():
-                if state == self.grid[y][x]:
+            for (x, y), state in confirmed.items():
+                if state != readings[(x, y)]:
                     continue
                 self.grid[y][x] = state
                 onPath = (x, y) in self.path
