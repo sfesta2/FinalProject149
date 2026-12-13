@@ -35,7 +35,7 @@ SLOW_ANGLE = math.radians(15)
 DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
-TURN_SHIFT = 0.035
+TURN_SHIFT = 0.034
 YAW_TOLERANCE = math.radians(1)
 HEADING_GAIN = 1.0
 
@@ -103,8 +103,9 @@ class Robot(Node):
         newHeading = DIRECTIONS.index(direction)
         while self.heading != newHeading:
             quarters = (newHeading - self.heading + 2) % 4 - 2
-            self.turn(1 if quarters > 0 else -1)
-            self.forward(TURN_SHIFT)
+            sign = 1 if quarters > 0 else -1
+            self.turn(sign)
+            self.forward(sign * TURN_SHIFT)
 
     def turn(self, sign):
         self.heading = (self.heading + sign) % 4
@@ -169,12 +170,12 @@ class Robot(Node):
         deadline = time.monotonic() + 30
 
         try:
-            while distance < length - 0.005:
+            while distance < abs(length) - 0.005:
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Movement timed out")
 
-                slow = length - distance < SLOW_DISTANCE
-                message.linear.x = SLOW_LINEAR_SPEED if slow else LINEAR_SPEED
+                slow = abs(length) - distance < SLOW_DISTANCE
+                message.linear.x = math.copysign(SLOW_LINEAR_SPEED if slow else LINEAR_SPEED, length)
                 message.angular.z = HEADING_GAIN * self.yawError()
                 self.velocity.publish(message)
                 current = self._fresh("odom").pose.pose.position
