@@ -34,6 +34,7 @@ DIRECTIONS = ((1, 0), (0, -1), (-1, 0), (0, 1))  # Right, up, left, down.
 BASE_FRAME = "base_link"  # Robot-centre frame in the installed URDF.
 LIDAR_OFFSET = -0.035
 TURN_SHIFT = 0.04
+TURN_CHECK, TURN_SEEN = 2.0, 3.0  # After this many seconds a turn must show this many degrees.
 SCAN_VOTES = 3  # LiDAR scans compared for every wall check.
 LANE = 0.10  # Metres. Half the width of the strip the robot drives along into a square.
 NEAR, FAR = CELL_SIZE/2 - 0.05, CELL_SIZE + 0.05  # Where along that strip a wall would stand.
@@ -132,19 +133,38 @@ class Robot(Node):
         error = wrap(goal - yaw)
 
         message = Twist()
+        firstYaw, firstError = yaw, error
+        checkAt = time.monotonic() + TURN_CHECK
         deadline = time.monotonic() + 30
 
         try:
             while abs(error) >= math.radians(2):
+                seen = math.degrees(abs(wrap(yaw - firstYaw)))
+                asked = math.degrees(abs(firstError))
                 if time.monotonic() >= deadline:
-                    raise TimeoutError("Rotation timed out")
+                    raise TimeoutError(
+                        f"Rotation timed out: odometry shows {seen:.0f} of {asked:.0f} degrees")
+
+                # The wheels have been told to turn for a while. If odometry shows none
+                # of it, stop now: spinning on for the full 30 s cannot end well, and the
+                # message says which of the two (the car or its odometry) to look at.
+                if checkAt is not None and time.monotonic() >= checkAt:
+                    checkAt = None
+                    if seen < TURN_SEEN:
+                        raise RuntimeError(
+                            f"Told the robot to turn for {TURN_CHECK:.0f} s, but /odom shows only "
+                            f"{seen:.0f} degrees. If the car did turn, /odom is not following it; "
+                            "if it did not, the wheels are not answering /cmd_vel")
 
                 slow = abs(error) < SLOW_ANGLE
                 speed = SLOW_ANGULAR_SPEED if slow else ANGULAR_SPEED
                 message.angular.z = speed if error > 0 else -speed
                 self.velocity.publish(message)
-                error = wrap(goal - self.readPose()[2])
+                yaw = self.readPose()[2]
+                error = wrap(goal - yaw)
                 deadline += self.sensorPause
+                if checkAt is not None:
+                    checkAt += self.sensorPause
         finally:
             self.velocity.publish(Twist())
 
