@@ -70,7 +70,7 @@ class Robot(Node):
         try:
             subprocess.run(["ros2", "topic", "pub", "--once", "/cmd_ptz_angle",
                             "geometry_msgs/msg/Vector3", f"{{x: {HOME[0]}, y: {HOME[1]}, z: 0.0}}"],
-                           timeout=8)
+                           timeout=15)
         except subprocess.TimeoutExpired:
             pass
         if self.stickers:
