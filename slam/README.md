@@ -54,6 +54,13 @@ SLAM and scan geometry, **never a motion task**:
 bash slam/start-slam.sh
 ```
 
+If the base stack has also been stopped, use
+`bash slam/start-slam.sh start_base:=true` instead. The default reuses an
+already running base stack. Without its micro-ROS agent, the robot can answer
+ping while `/imu`, `/odom_raw` and laser messages are all absent. If SLAM is
+already running, restore only the base stack in a ROS/domain-40 terminal with
+`ros2 launch microros_v2_bringup car_base.launch.py`; do not start another mapper.
+
 Read-only feedback/geometry check (no `/cmd_vel` publisher):
 
 ```bash
