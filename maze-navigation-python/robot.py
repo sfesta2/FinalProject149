@@ -50,7 +50,8 @@ def yaw(q):
 
 
 class Robot(Node):
-    def __init__(self, use_stickers=False, local_stickers=True):
+    def __init__(self, use_stickers=False, local_stickers=True,
+                 odom_topic="/odom", scan_topic="/scan"):
         super().__init__("maze_robot")
         self.heading, self.scan, self.image = 0, None, None
         self.velocity = self.create_publisher(Twist, "/cmd_vel", 1)
@@ -60,14 +61,22 @@ class Robot(Node):
         qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.odom, self.imu = None, None
         self.create_subscription(
-            Odometry, "/odom",
-            lambda msg: setattr(self, "odom", msg), qos
+            Odometry, odom_topic, self.receiveOdometry, qos
         )
-        self.create_subscription(Imu, "/imu", lambda msg: setattr(self, "imu", msg), qos)
-        self.create_subscription(LaserScan, "/scan", lambda msg: setattr(self, "scan", msg), qos)
+        self.create_subscription(Imu, "/imu", self.receiveImu, qos)
+        self.create_subscription(LaserScan, scan_topic, lambda msg: setattr(self, "scan", msg), qos)
         self.stickers = StickerCamera(self, local_stickers) if use_stickers else None
         if not self.stickers:
             self.create_subscription(Image, "/camera/image_raw", lambda msg: setattr(self, "image", msg), qos)
+
+    def receiveOdometry(self, message):
+        self.odom = message
+
+    def receiveImu(self, message):
+        self.imu = message
+
+    def motionLag(self, message, seen):
+        return message.linear.x * (time.monotonic()-seen)
 
     def resetCamera(self):
         deadline = time.monotonic() + 2
@@ -226,7 +235,7 @@ class Robot(Node):
                     last, seen = self.odom, time.monotonic()
 
                 x, y = self.axle(last)
-                remaining = (target[0]-x)*f[0] + (target[1]-y)*f[1] - message.linear.x * (time.monotonic()-seen)
+                remaining = (target[0]-x)*f[0] + (target[1]-y)*f[1] - self.motionLag(message, seen)
         finally:
             self.velocity.publish(Twist())
         

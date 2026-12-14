@@ -1,2 +1,5 @@
 __pycache__/
 /sticker-detection/.venv-vm/
+/data/navigation-trace.jsonl
+/data/route-result.json
+/data/.mission/
