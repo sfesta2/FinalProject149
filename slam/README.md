@@ -45,6 +45,34 @@ carried over from the independently tested perception work.
 
 ## Run
 
+For normal use, run one command from the repository root:
+
+```bash
+bash slam/mission.sh start
+```
+
+It restores missing base/camera processes, starts a fresh SLAM map, waits for
+feedback and starts the complete task. Keep this terminal open. In the editor,
+select **this checkout's `data/` folder**, set the actual start/heading, then
+click Save map. Existing maps are ignored. The camera address comes from the
+saved Robot Manager configuration. Repeated starts do not create extra tasks.
+
+Before carrying the robot to a new start, stop the task and mapping together:
+
+```bash
+bash slam/mission.sh stop
+```
+
+Wait for the stopped message, reposition the robot, then run `start` again.
+Ctrl+C in the start terminal also stops both. Base/camera remain connected.
+`bash slam/mission.sh status` shows the supervisor state. Logs are under
+`data/.mission/`, including `task.log`, `mapper.log` and `preflight.log`.
+For a startup/stop check without creating a motion task, use
+`bash slam/mission.sh check`. Other SLAM stacks in the same ROS domain must
+be stopped separately; this script only stops mapping/tasks from this checkout.
+
+The individual entry points below remain available for diagnostics.
+
 Run these commands on the ROS virtual machine in this checkout. The base stack
 must be running in domain 40. Stop the previous SLAM mapper/scan bridge before
 starting this map; `start-slam.sh` refuses another mapper. This launch starts
