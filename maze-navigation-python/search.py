@@ -59,8 +59,9 @@ def aStarSearch(problem: SearchProblem, heuristic=nullHeuristic):
     return result
 
 class MazeSearchProblem(SearchProblem):
-    def __init__(self, grid, position, start, remaining, picturePositions):
+    def __init__(self, grid, position, start, remaining, picturePositions, passable=(0,)):
         self.grid = grid
+        self.passable = passable
         self.start = start
         self.picturePositions = picturePositions
         self.state = (
@@ -83,7 +84,7 @@ class MazeSearchProblem(SearchProblem):
             nx, ny = nextPosition
 
             if 0 <= ny < len(self.grid) and 0 <= nx < len(self.grid[0]):
-                if self.grid[ny][nx] == 0:
+                if self.grid[ny][nx] in self.passable:
                     nextRemaining = tuple(
                         target for target in remaining
                         if nextPosition not in self.picturePositions[target]

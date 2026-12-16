@@ -55,9 +55,9 @@ class Mission:
         return [(nx, ny) for nx, ny in [(x-1, y), (x+1, y), (x, y-1), (x, y+1)]
                 if 0 <= ny < len(self.grid) and 0 <= nx < len(self.grid[0])]
 
-    def updatePicturePositions(self):
+    def updatePicturePositions(self, passable=(0,)):
         self.picturePositions = {
-            target: {(x, y) for x, y in self.neighbours(target) if self.grid[y][x] == 0}
+            target: {(x, y) for x, y in self.neighbours(target) if self.grid[y][x] in passable}
             for target in self.targets
         }
 
@@ -90,6 +90,8 @@ class Mission:
 
             self.grid, self.start, self.targets = loadMap(data)
             self.original = [row[:] for row in self.grid]
+            for x, y in self.targets:
+                self.grid[y][x] = 2
             self.visited = [self.start]
             self.position = self.start
             self.remaining = self.targets
@@ -99,14 +101,18 @@ class Mission:
             self.state = "CHECK_TARGET"
 
         elif self.state == "PLAN":
-            if any(not self.picturePositions[t] for t in self.remaining):
-                raise RuntimeError("A target has no free adjacent picture position")
-
-            problem = MazeSearchProblem(
-                self.grid, self.position, self.start,
-                self.remaining, self.picturePositions
-            )
-            self.path = aStarSearch(problem, manhattanTourHeuristic)
+            self.path = []
+            for passable in ((0,), (0, 1)):
+                self.updatePicturePositions(passable)
+                if any(not self.picturePositions[t] for t in self.remaining):
+                    continue
+                problem = MazeSearchProblem(
+                    self.grid, self.position, self.start,
+                    self.remaining, self.picturePositions, passable
+                )
+                self.path = aStarSearch(problem, manhattanTourHeuristic)
+                if self.path:
+                    break
 
             if not self.path and (self.remaining or self.position != self.start):
                 raise RuntimeError("No route photographs all targets and returns home")
