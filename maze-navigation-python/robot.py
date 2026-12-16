@@ -249,25 +249,30 @@ class Robot(Node):
         
 
     def sendPictures(self, pictures):
-        (DATA_DIR / "results.json").unlink(missing_ok=True)
-        for file in DATA_DIR.glob("target-*.jpg"):
-            file.unlink()
-
         records = []
         for photo in pictures:
             name = None
             if photo["image"] is not None:
                 name = f"target-{photo['target']}.jpg"
-                (DATA_DIR / name).write_bytes(photo["image"])
+                temporary = DATA_DIR / (name + ".tmp")
+                temporary.write_bytes(photo["image"])
+                temporary.replace(DATA_DIR / name)
             records.append({
                 "target": photo["target"],
                 "position": photo["position"],
-                "image": name
+                "image": name,
+                "class": photo.get("class"),
+                "confidence": photo.get("confidence"),
+                "detections": photo.get("detections", [])
             })
 
-        (DATA_DIR / "results.json").write_text(
-            json.dumps(records), encoding="utf-8"
-        )
+        temporary = DATA_DIR / "results.json.tmp"
+        temporary.write_text(json.dumps(records), encoding="utf-8")
+        temporary.replace(DATA_DIR / "results.json")
+        current_images = {photo["image"] for photo in records}
+        for file in DATA_DIR.glob("target-*.jpg"):
+            if file.name not in current_images:
+                file.unlink()
         
 
     def sendRun(self, run):

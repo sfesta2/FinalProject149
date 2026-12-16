@@ -71,12 +71,16 @@ class Mission:
             "targets": [list(target) for target in self.targets]
         }
 
-    def recordPicture(self, image):
-        self.pictures.append({
+    def recordPicture(self, image, detection=None):
+        photo = {
             "target": self.targets.index(self.target) + 1,
             "position": self.target,
             "image": image
-        })
+        }
+        if detection is not None:
+            photo.update(detection)
+        self.pictures.append(photo)
+        self.robot.sendPictures(self.pictures)
 
         self.remaining = tuple(
             target for target in self.remaining if target != self.target
@@ -156,13 +160,15 @@ class Mission:
 
             if self.target is not None and getattr(self.robot, "stickers", None):
                 self.robot.faceTarget(self.position, self.target)
-                self.robot.stickers.start(self.target)
+                used_classes = {photo["class"] for photo in self.pictures if photo.get("class")}
+                self.robot.stickers.start(self.target, used_classes=used_classes,
+                                         target_number=self.targets.index(self.target) + 1)
                 self.state = "SEARCH_STICKER"
 
         elif self.state in ("SEARCH_STICKER", "PHOTO_PAUSED"):
             self.state, image = self.robot.stickers.step(self.state)
             if self.state == "CHECK_TARGET":
-                self.recordPicture(image)
+                self.recordPicture(image, self.robot.stickers.detection)
 
         elif self.state == "PHOTO":
             image = self.robot.takePicture(self.position, self.target)
