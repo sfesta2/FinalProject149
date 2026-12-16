@@ -271,6 +271,10 @@ async function loadPictures() {
       const figure = document.createElement("figure");
       const caption = document.createElement("figcaption");
       caption.textContent = "Target " + photo.target + " — (" + photo.position.join(", ") + ")";
+      if (photo.class) {
+        caption.textContent += " — " + photo.class;
+        if (Number.isFinite(photo.confidence)) caption.textContent += " " + Math.round(photo.confidence * 100) + "%";
+      }
       figure.append(caption);
       if (!photo.image) {
         caption.textContent += " (found, photo unavailable)";
@@ -278,7 +282,7 @@ async function loadPictures() {
       }
       const image = document.createElement("img");
       image.src = URL.createObjectURL(photo.image);
-      image.alt = "Target " + photo.target;
+      image.alt = "Target " + photo.target + (photo.class ? ": " + photo.class : "");
       figure.append(image);
       return figure;
     });

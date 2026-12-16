@@ -90,7 +90,7 @@ def main(topic):
         h, w = frame.shape[:2]
         state = tracker.update(detector.detect(frame), w, h)
         return {key: state[key] for key in
-                ("frame_size", "selected", "aligned", "centered_frames", "found")}
+                ("frame_size", "detections", "selected", "aligned", "centered_frames", "found")}
 
     rclpy.init(args=[])
     node = rclpy.create_node("local_sticker_detector")

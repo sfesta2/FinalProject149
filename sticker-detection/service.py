@@ -46,7 +46,7 @@ def run(connection, show_window):
         state = tracker.update(detector.detect(frame), w, h)
         state["found"] = state["selected"] is not None
         reply = {key: state[key] for key in
-                 ("frame_size", "selected", "aligned", "centered_frames", "found")}
+                 ("frame_size", "detections", "selected", "aligned", "centered_frames", "found")}
         connection.stdin.write(json.dumps(reply).encode() + b"\n")
         connection.stdin.flush()
         if show_window:
