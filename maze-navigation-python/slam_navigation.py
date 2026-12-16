@@ -8,12 +8,14 @@ from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
 from rclpy.time import Time
 from tf2_ros import TransformException
 
-from robot import Robot, AXLE_OFFSET, CELL_SIZE, DATA_DIR, YAW_TOLERANCE, yaw
+from robot import Robot, AXLE_OFFSET, CELL_SIZE, DATA_DIR, DIRECTIONS, YAW_TOLERANCE, yaw
 from main import loadMap
 from pose_estimator import Pose, PoseEstimator, GridFrame, FeedbackUnavailable, wrap
 from box_perception import observe_box, combine_observations
 
-TURN_PAUSE = 0.3
+SETTLE_DISTANCE = 0.02
+SETTLE_ANGLE = math.radians(2)
+SETTLE_PAUSE = 0.3
 CORRECTIONS = 3
 
 
@@ -194,17 +196,40 @@ class SlamNavigation(Robot):
                 raise FeedbackUnavailable('No feedback captured after the stop command')
 
     def _pause(self):
-        deadline = time.monotonic()+TURN_PAUSE
+        deadline = time.monotonic()+SETTLE_PAUSE
         self._until(lambda: time.monotonic() >= deadline)
+
+    def settle(self):
+        f = DIRECTIONS[self.heading]
+        tx, ty = self.centre(self.cell, AXLE_OFFSET)
+        for attempt in range(CORRECTIONS+1):
+            self._pause()
+            x, y = self.axle()
+            error = self.yawError()
+            side = (ty-y)*f[0]-(tx-x)*f[1]
+            self._trace('settle', cell=self.cell, axle=[x, y], yaw_error=error, attempt=attempt)
+            if abs(error) <= SETTLE_ANGLE and math.hypot(tx-x, ty-y) <= SETTLE_DISTANCE:
+                return
+            if attempt == CORRECTIONS:
+                raise RuntimeError('Could not reach the centre of the cell')
+            if abs(side) > SETTLE_DISTANCE:
+                Robot.face(self, (-f[1], f[0]) if side > 0 else (f[1], -f[0]))
+                Robot.face(self, f)
+            else:
+                self.turn(0)
+                self.driveTo((tx, ty))
+
+    def face(self, direction):
+        heading = self.heading
+        super().face(direction)
+        if self.heading != heading:
+            self.settle()
 
     def move(self, position, nextPosition):
         self._trace('move_start', cell=position, target_cell=nextPosition)
         super().move(position, nextPosition)
-        pose = self._pose()
-        x, y = self.frame.to_grid(*pose.point(-AXLE_OFFSET))
-        if (math.floor(x/CELL_SIZE), math.floor(y/CELL_SIZE)) != tuple(nextPosition):
-            raise RuntimeError('Measured body position is outside the target cell')
-        self._trace('move_end', target_cell=nextPosition, body_grid=[x, y])
+        self.settle()
+        self._trace('move_end', target_cell=nextPosition)
 
     def readLidar(self, position, cells):
         if not cells:
