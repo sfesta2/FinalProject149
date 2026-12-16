@@ -50,10 +50,11 @@ class Mission:
         self.picturePositions = {}
         self.target = None
 
-    def neighbours(self, cell):
+    def neighbours(self, cell, diagonal=False):
         x, y = cell
-        return [(nx, ny) for nx, ny in [(x-1, y), (x+1, y), (x, y-1), (x, y+1)]
-                if 0 <= ny < len(self.grid) and 0 <= nx < len(self.grid[0])]
+        steps = [(-1, 0), (1, 0), (0, -1), (0, 1)] + ([(-1, -1), (-1, 1), (1, -1), (1, 1)] if diagonal else [])
+        return [(x+dx, y+dy) for dx, dy in steps
+                if 0 <= y+dy < len(self.grid) and 0 <= x+dx < len(self.grid[0])]
 
     def updatePicturePositions(self, passable=(0,)):
         self.picturePositions = {
@@ -120,8 +121,8 @@ class Mission:
             self.state = "SCAN" if self.path else "CHECK_DONE"
 
         elif self.state == "SCAN":
-            cells = [(x, y) for x, y in self.neighbours(self.position)
-                     if (x, y) not in self.targets and (x, y) != self.start and self.grid[y][x] != 2]
+            cells = [cell for cell in self.neighbours(self.position, True)
+                     if cell not in self.targets and cell != self.start]
             replan = False
             readings = {cell: 2 * state for cell, state in self.robot.readLidar(self.position, cells).items()}
             changed = [(x, y) for (x, y), state in readings.items() if state != self.grid[y][x]]
