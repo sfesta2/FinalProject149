@@ -72,7 +72,7 @@ def observe_box(robot, laser, rays, target, cell_size=0.35):
     """
     dx, dy = target[0]-robot[0], target[1]-robot[1]
     distance = math.hypot(dx, dy)
-    if distance < 0.10 or distance > cell_size+0.10:
+    if distance < 0.10 or distance > 3*cell_size+0.10:
         return BoxObservation(None, 'invalid neighbour geometry')
     ux, uy = dx/distance, dy/distance
     vx, vy = -uy, ux
