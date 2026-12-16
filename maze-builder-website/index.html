@@ -58,7 +58,7 @@
       </div>
       <button id="choose-folder" class="button">Choose data folder</button>
       <div class="bigstat">
-        <p><strong id="stat-size">10×8</strong><span id="stat-squares">/80 squares</span></p>
+        <p><strong id="stat-size">4×7</strong><span id="stat-squares">/28 squares</span></p>
         <small>Maze size</small>
       </div>
     </header>
@@ -91,8 +91,8 @@
         <div class="card map">
           <h2>Map</h2>
           <form id="size-form" novalidate>
-            <label class="field"><span>Columns (X)</span> <input id="width" type="number" min="1" value="10" required></label>
-            <label class="field"><span>Rows (Y)</span> <input id="height" type="number" min="1" value="8" required></label>
+            <label class="field"><span>Columns (X)</span> <input id="width" type="number" min="1" max="4" value="4" required></label>
+            <label class="field"><span>Rows (Y)</span> <input id="height" type="number" min="1" max="7" value="7" required></label>
             <label class="field"><span>Targets</span> <select id="target-count">
               <option value="1">1</option>
               <option value="2">2</option>

@@ -22,6 +22,10 @@ function coordinates(id) {
   return [id % width, Math.floor(id / width)];
 }
 
+function cellName(x, y) {
+  return String.fromCharCode(65 + y) + (x + 1);
+}
+
 function paintCell(id) {
   const cell = cells[id];
   const number = targets.indexOf(id) + 1;
@@ -41,7 +45,7 @@ function paintCell(id) {
     name = "wall";
   }
   const [x, y] = coordinates(id);
-  cell.setAttribute("aria-label", "(" + x + ", " + y + ") " + name);
+  cell.setAttribute("aria-label", cellName(x, y) + " " + name);
 }
 
 function addLabel(value) {
@@ -55,9 +59,9 @@ function buildGrid() {
   cells.length = 0;
   grid.style.gridTemplateColumns = "2em repeat(" + width + ", 32px)";
   addLabel("");
-  for (let x = 0; x < width; x++) addLabel(x);
+  for (let x = 0; x < width; x++) addLabel(x + 1);
   for (let y = 0; y < height; y++) {
-    addLabel(y);
+    addLabel(String.fromCharCode(65 + y));
     for (let x = 0; x < width; x++) {
       const cell = document.createElement("button");
       const id = cells.length;
@@ -110,8 +114,8 @@ form.onsubmit = event => {
     message.textContent = "Use at least " + (count + 1) + " squares for the start and targets.";
     return;
   }
-  if (x * y > 10000) {
-    message.textContent = "Use at most 10,000 squares.";
+  if (x > 4 || y > 7) {
+    message.textContent = "Use at most 4 columns and 7 rows.";
     return;
   }
   if (x !== width || y !== height || count !== targetCount) {
@@ -270,7 +274,7 @@ async function loadPictures() {
     const figures = pictures.map(photo => {
       const figure = document.createElement("figure");
       const caption = document.createElement("figcaption");
-      caption.textContent = "Target " + photo.target + " — (" + photo.position.join(", ") + ")";
+      caption.textContent = "Target " + photo.target + " — " + cellName(...photo.position);
       figure.append(caption);
       if (!photo.image) {
         caption.textContent += " (found, photo unavailable)";

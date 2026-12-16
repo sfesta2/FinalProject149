@@ -39,7 +39,7 @@
     const left = wanted - targets.length;
     show("stat-targets", targets.length + "/" + wanted);
     show("desc-targets", !targets.length ? "Placed in step 4."
-      : (left ? left + " more to place. " : "") + "At " + targets.map(id => "(" + coordinates(id).join(", ") + ")").join(" and ") + ".");
+      : (left ? left + " more to place. " : "") + "At " + targets.map(id => cellName(...coordinates(id))).join(" and ") + ".");
 
     const connected = Boolean(dataFolder) && dataFolder.name === folderName.textContent;
     byId("folder").classList.toggle("is-connected", connected);

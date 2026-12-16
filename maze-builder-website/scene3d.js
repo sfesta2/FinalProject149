@@ -434,10 +434,10 @@
   function describe(id) {
     const cell = code => {
       const index = id - code;
-      return "(" + (index % maze.columns) + ", " + Math.floor(index / maze.columns) + ")";
+      return cellName(index % maze.columns, Math.floor(index / maze.columns));
     };
     if (PARTS[id]) return PARTS[id];
-    if (id === START) return ["Start square " + "(" + maze.start.join(", ") + ")", "Where the robot begins and where it must return after photographing every target."];
+    if (id === START) return ["Start square " + cellName(...maze.start), "Where the robot begins and where it must return after photographing every target."];
     if (id === ROUTE) return maze.found
       ? ["Route driven", "The squares the robot actually drove through on its last run, in order."]
       : ["Planned route", "The route A* plans on your map: to a free square next to every target, then back to the start."];
