@@ -62,6 +62,19 @@ class Mission:
             for target in self.targets
         }
 
+    def visible(self, readings):
+        seen = {cell: readings[cell] for cell in self.neighbours(self.position, True) if cell in readings}
+        x, y = self.position
+        for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+            cell = (x+dx, y+dy)
+            while cell in readings or cell == self.start:
+                if cell in readings:
+                    seen[cell] = readings[cell]
+                    if readings[cell]:
+                        break
+                cell = (cell[0]+dx, cell[1]+dy)
+        return seen
+
     def run(self):
         return {
             "map": [[min(new, 1) + 2 * (min(new, 1) != old) for new, old in zip(row, oldRow)]
@@ -125,10 +138,12 @@ class Mission:
             self.state = "SCAN" if self.path else "CHECK_DONE"
 
         elif self.state == "SCAN":
-            cells = [cell for cell in self.neighbours(self.position, True)
-                     if cell not in self.targets and cell != self.start]
+            x, y = self.position
+            line = [(i, y) for i in range(len(self.grid[0]))] + [(x, j) for j in range(len(self.grid))]
+            cells = list(dict.fromkeys(cell for cell in self.neighbours(self.position, True) + line
+                                       if cell not in self.targets and cell not in (self.start, self.position)))
             replan = False
-            readings = {cell: 2 * state for cell, state in self.robot.readLidar(self.position, cells).items()}
+            readings = self.visible({cell: 2 * state for cell, state in self.robot.readLidar(self.position, cells).items()})
             changed = [(x, y) for (x, y), state in readings.items() if state != self.grid[y][x]]
             confirmed = self.robot.readLidar(self.position, changed) if changed else {}
 
