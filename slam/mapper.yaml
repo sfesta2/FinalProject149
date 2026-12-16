@@ -26,7 +26,7 @@ slam_toolbox:
     max_laser_range: 8.0
     # The vendor's 0.5 m / 0.5 rad defaults miss most updates in a 0.35 m maze.
     minimum_travel_distance: 0.05
-    minimum_travel_heading: 0.03
+    minimum_travel_heading: 0.08
     use_scan_matching: true
     use_scan_barycenter: true
     do_loop_closing: true
