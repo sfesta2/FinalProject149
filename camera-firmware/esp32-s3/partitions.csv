@@ -1,0 +1,5 @@
+# Match the original camera layout. First trial writes ONLY the factory app.
+# Name, Type, SubType, Offset, Size, Flags
+factory, app, factory, 0x10000, 0x3b6000,
+nvs, data, nvs, 0x3c6000, 0x4000,
+fr, 0x20, 0x20, 0x3ca000, 0x20000,

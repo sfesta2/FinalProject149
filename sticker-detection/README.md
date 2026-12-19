@@ -1,6 +1,10 @@
 # Maze sticker detection
 
-YOLO11n detects five sticker types: tree, stocking, candy cane, flower, and circle. The candy class covers standalone candy canes. A candy cane printed on a stocking is part of the stocking.
+The default mission uses the camera's ESPDet-Pico QAT model for four active
+classes: stocking, candy, flower and circle. Tree is inactive in that model.
+The optional computer YOLO11n workflow below retains the original five class
+IDs, including tree. The candy class covers standalone candy canes. A candy
+cane printed on a stocking is part of the stocking.
 
 Run these commands from `sticker-detection/`. Tested with Python 3.12 and PyTorch 2.8.
 
@@ -15,14 +19,55 @@ The image command draws the boxes and prints their coordinates in the original i
 
 ## Live robot camera
 
-Navigation runs YOLO on the same Ubuntu VM as `robot.py`. From the repository root, set up the CPU runtime once per checkout (ROS Humble, system Python 3.10):
+### Default: ESP32 onboard inference
+
+On the ROS Humble VM, the standard mission command uses the camera's deployed
+ESPDet-Pico INT8 QAT model. It does not load the VM's ONNX detector:
+
+```sh
+bash slam/mission.sh start
+```
+
+The saved Robot Manager camera IP is used automatically. Its legacy
+`http://IP:81/stream` setting is converted to the firmware API at `http://IP`.
+Override a changed address with `--esp32-camera http://CAMERA_IP`. No Wi-Fi
+credentials are stored in this repository. A validated camera frame and the
+sensor/SLAM preflight are required before the motion task starts.
+
+The bridge needs ROS `cv_bridge`, OpenCV and NumPy, available in the vendor VM.
+If `sticker-detection/.venv-vm/bin/python` exists, it is used; otherwise the
+system Python is used. Model identity, frame sequence, JPEG size/hash and boxes
+are validated before results reach `/maze/stickers`. Existing class-unique
+search and annotated-photo behavior remain in the navigation task.
+
+Explicit alternatives:
+
+```sh
+# Computer YOLO on the new firmware's frames (requires the CPU runtime below):
+bash slam/mission.sh start --esp32-detector yolo
+
+# Original ROS camera driver and local YOLO, for the old camera firmware:
+bash slam/mission.sh start --camera-backend legacy
+```
+
+There is no automatic fallback to another detector. Inspect
+`data/.mission/esp32_camera.log` for the actual backend and camera errors.
+The matching firmware source and model are in
+[`camera-firmware/esp32-s3`](../camera-firmware/esp32-s3/README.md).
+
+### Optional computer YOLO runtime
+
+For explicit computer inference, set up the CPU runtime once per checkout
+(ROS Humble, system Python 3.10):
 
 ```sh
 /usr/bin/python3 -m venv --system-site-packages sticker-detection/.venv-vm
 sticker-detection/.venv-vm/bin/python -m pip install 'numpy<2' 'onnxruntime==1.20.1'
 ```
 
-Use the usual ROS terminal and domain for your robot. From the repository root run:
+The older standalone entry point below still uses local VM YOLO. The standard
+SLAM mission entry point above defaults to onboard inference. Use the usual ROS
+terminal and domain for your robot. From the repository root run:
 
 ```sh
 python3 maze-navigation-python/robot.py
@@ -52,6 +97,18 @@ grep -hF '[stickers]' "${ROS_LOG_DIR:-${ROS_HOME:-$HOME/.ros}/log}"/*.log | sort
 
 ## Training
 
+### Collect a mission for reviewed training data
+
+```sh
+bash slam/mission.sh start --collect-training
+```
+
+Save a new map as usual. A passive side process samples `/camera/image_raw` at up to one image per second and preferentially keeps the exact unannotated JPEG from a photo-stop detector result when available. It publishes no robot or gimbal commands and does not run another detector. Stop with Ctrl+C or `bash slam/mission.sh stop`; collection stops with the mission manager. Ordinary starts and read-only checks do not collect images.
+
+Each run creates `data/training-captures/<UTC-session>/` with `images/`, `manifest.jsonl`, `capture.json`, the navigation trace written during collection, and snapshots of available mission JSON files. ROS samples are saved as lossless PNGs of the driver's decoded image (the driver may resize the sensor image); detector JPEGs retain their original bytes. The manifest records source timestamps, dimensions, available predictions and latest received pose/command context. Pose timestamps are retained; this context is not a synchronized ground-truth position. Exact duplicate image bytes are skipped. Defaults limit each run to 1,800 images or 512 MiB of image data; reaching the limit stops image recording while navigation continues. `capture.json` reports counts, limits and completion state. The capture directory is ignored by Git.
+
+All frames start as **unreviewed**, and predictions are explicitly not ground truth. Visually review the raw images before writing YOLO annotations: label every visible target instance, use empty labels only for confirmed target-free frames, and keep unclear/blurred frames out of training. Do not label a whole target stop using its expected target name. Select diverse hard negatives and positive views, and split by capture session or scene before training so nearby frames do not leak into validation/test. A single mission is useful collection, not proof of model improvement; evaluate false positives and per-class recall on separate reviewed scenes before replacing the live model.
+
 ```sh
 python -m zipfile -e data/scenes.zip data
 python train.py --device cpu
@@ -63,7 +120,7 @@ The first two training stages used one photo of 19 stickers. Five were held out,
 
 The archive contains the exact images and YOLO labels for both stages and the test split. `data/source-boxes.json` records each sticker's split and its box in the original photo as `[left, top, right, bottom]`.
 
-## Results
+## Legacy computer model results
 
 The shipped weights add 18 epochs of fine-tuning on 40 labeled robot-camera frames, 66 resized or blurred variants, and 60 examples from the earlier training data. The 40 original frames include seven empty views. The model retains the five class IDs and the 512 × 512 ONNX input.
 

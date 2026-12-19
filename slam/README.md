@@ -52,7 +52,13 @@ bash slam/mission.sh start
 ```
 
 It restores missing base/camera processes, starts a fresh SLAM map, waits for
-feedback and starts the complete task. Keep this terminal open. In the editor,
+feedback and starts the complete task. Camera recognition defaults to the
+ESP32-S3 onboard QAT model; its HTTP address comes from the saved Robot Manager
+camera IP. Add `--esp32-camera http://CAMERA_IP` to override the address.
+The first validated camera frame is required before starting the motion task.
+Use `--esp32-detector yolo` for computer YOLO on the new firmware's images, or
+`--camera-backend legacy` for the original ROS camera driver/local YOLO path.
+Keep this terminal open. In the editor,
 select **this checkout's `data/` folder**, set the actual start/heading, then
 click Save map. Existing maps are ignored. The camera address comes from the
 saved Robot Manager configuration. Repeated starts do not create extra tasks.

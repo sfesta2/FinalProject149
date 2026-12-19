@@ -3,3 +3,4 @@ __pycache__/
 /data/navigation-trace.jsonl
 /data/route-result.json
 /data/.mission/
+/data/training-captures/
